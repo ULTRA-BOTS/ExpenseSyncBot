@@ -140,8 +140,8 @@ UUID `83c5bd3c-2cfa-494e-b0a5-17d3c92d0925`) and are bind-mounted back to their 
 - `pm2-www-data.service` and the runner service have `RequiresMountsFor=` drop-ins
   (`/etc/systemd/system/<unit>.d/10-wd500.conf`): without the HDD they don't start, rather than
   starting on empty SD directories.
-- Move script: `/usr/local/sbin/expensesyncbot-move-to-wd500` (final rsync + bind mount, ~16 s downtime).
-  The pre-move SD copies are kept as `/var/www/*.sd-old` for rollback.
+- Move script: `/usr/local/sbin/expensesyncbot-move-to-wd500` (final rsync + bind mount, ~16 s downtime;
+  it renames the SD originals to `*.sd-old`, which were then deleted — see below).
 
 Check: `findmnt /var/www/ExpenseSyncBot` must show `<wd500 device>[/odroid-rt/www/ExpenseSyncBot]` (the `sdX` letter can change across boots).
 
@@ -151,16 +151,10 @@ Check: `findmnt /var/www/ExpenseSyncBot` must show `<wd500 device>[/odroid-rt/ww
 mount -a && systemctl start pm2-www-data actions.runner.alex-mextner-ExpenseSyncBot.odroid
 ```
 
-**Rollback to the SD copies** (loses everything written since the move):
-
-```bash
-R=actions.runner.alex-mextner-ExpenseSyncBot.odroid
-systemctl stop "$R"; su - www-data -c "pm2 stop expensesyncbot bank-sync expensesyncbot-stage"
-for d in ExpenseSyncBot ExpenseSyncBot-stage actions-runner; do umount /var/www/$d && rmdir /var/www/$d && mv /var/www/$d.sd-old /var/www/$d; done
-sed -i '/# >>> expensesyncbot-www/,/# <<< expensesyncbot-www/d' /etc/fstab
-rm /etc/systemd/system/{pm2-www-data,$R}.service.d/10-wd500.conf && systemctl daemon-reload
-su - www-data -c "pm2 start expensesyncbot bank-sync expensesyncbot-stage"; systemctl start "$R"
-```
+**No SD fallback.** The pre-move SD copies (`/var/www/*.sd-old`) were deleted on 2026-10-10 after
+verifying the HDD held everything. The WD500 is the only live copy; recovery is from
+`data/backups/` (daily DB backups, on the same HDD) or by redeploying the code. Copy
+`data/backups/` off the box if the HDD itself becomes suspect.
 
 ---
 
