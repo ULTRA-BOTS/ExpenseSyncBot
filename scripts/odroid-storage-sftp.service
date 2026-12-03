@@ -1,0 +1,31 @@
+# Serve Anton's storage only while its UUID-backed ext4 mount is available.
+[Unit]
+Description=Anton storage SFTP
+BindsTo=mnt-storage.mount
+After=mnt-storage.mount
+PartOf=mnt-storage.mount
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=anton
+Group=anton
+WorkingDirectory=/
+UMask=0077
+NoNewPrivileges=yes
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/usr/bin/python3 /usr/local/libexec/odroid-storage-preflight.py
+ExecStart=/home/anton/bin/rclone serve sftp /mnt/storage --addr 127.0.0.1:2224 --authorized-keys /home/anton/.config/storage-sftp/authorized_keys --key /home/anton/.config/storage-sftp/host_ed25519 --log-level NOTICE
+ExecStartPost=/usr/bin/python3 /usr/local/libexec/odroid-storage-preflight.py --wait-listener
+Restart=always
+RestartSec=10s
+RestartSteps=4
+RestartMaxDelaySec=160s
+TimeoutStartSec=20s
+TimeoutStopSec=20s
+KillMode=control-group
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=mnt-storage.mount

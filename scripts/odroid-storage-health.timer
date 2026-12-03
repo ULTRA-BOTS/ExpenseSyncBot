@@ -1,0 +1,12 @@
+# A single oneshot check cannot overlap; missing storage is an expected waiting state.
+[Unit]
+Description=Check Anton storage SFTP lifecycle
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=120s
+AccuracySec=10s
+Unit=odroid-storage-health.service
+
+[Install]
+WantedBy=timers.target

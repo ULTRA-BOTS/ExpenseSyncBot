@@ -1,0 +1,10 @@
+# Check kernel mount metadata without reading the disk's directories or data.
+[Unit]
+Description=Check Anton storage SFTP admission
+ConditionPathExists=!/run/odroid-storage-maintenance
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/odroid-storage-preflight.py --watch
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=15s

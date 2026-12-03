@@ -151,6 +151,12 @@ Everything from here to the end of this section describes the **odroid** (`odroi
 production until 2026-11-20. It is kept as history and for a rollback (the move disables `odroid-disk-recover`
 and `pm2-www-data` there; the rollback restores them); none of it applies to the Banana.
 
+**Current Odroid storage (2026-12-03):** Anton's SFTP now uses a native UUID-bound mount,
+a foreground systemd service and metadata checks. The previous storage automount and USB-swap
+activation below are historical. See [Odroid storage SFTP operations](docs/odroid-storage-sftp.md)
+for the reviewed installer, current quarantine, WD swap configuration and targeted rollback.
+The recovery helper preserves the November 20 removal of Caddy, PM2 and the old bot runner.
+
 #### Odroid: WD500 HDD, not the SD card
 
 The SD card is the suspected cause of a hang (no logs survived it), so the bot's directories live on the WD500 HDD (`/mnt/wd500`, ext4,

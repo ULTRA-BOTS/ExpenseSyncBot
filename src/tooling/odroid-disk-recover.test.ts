@@ -12,9 +12,9 @@ import { join } from 'node:path';
 const SCRIPT = join(import.meta.dir, '../../scripts/odroid-disk-recover.sh');
 const WD500 = 'wd500-uuid';
 const STORAGE = 'storage-uuid';
-const PM2 = 'pm2-www-data.service';
-const RUNNER = 'actions.runner.alex-mextner-ExpenseSyncBot.odroid.service';
-const SWAP = 'mnt-storage-odroid\\x2drt-swapfile.swap';
+const CONTAINERD = 'containerd.service';
+const HOME_ASSISTANT = 'ha-compose.service';
+const STORAGE_SFTP = 'odroid-storage-sftp.service';
 
 // Stand-in systemctl: `is-active` answers from $FIX/units/<unit> (missing = active),
 // `list-jobs <unit>` lists a job when $FIX/jobs/<unit> exists, `start` marks the unit
@@ -124,6 +124,7 @@ function buildSandbox(scenario: Scenario): Sandbox {
 function scenarioEnv(scenario: Scenario, sandbox: Sandbox): Record<string, string> {
   return {
     PATH: `${sandbox.bin}:${process.env['PATH']}`,
+    TMPDIR: sandbox.dir,
     FIX: sandbox.fix,
     BY_UUID_DIR: sandbox.byUuid,
     WD500_UUID: WD500,
@@ -185,11 +186,15 @@ describe('odroid-disk-recover.sh', () => {
     const r = run({
       present: [STORAGE],
       late: { uuid: WD500, afterSleeps: 2 },
-      units: { 'mnt-wd500.mount': 'inactive', [PM2]: 'inactive', [RUNNER]: 'inactive' },
-      queued: ['mnt-wd500.mount', PM2, RUNNER],
+      units: {
+        'mnt-wd500.mount': 'inactive',
+        [CONTAINERD]: 'inactive',
+        [HOME_ASSISTANT]: 'inactive',
+      },
+      queued: ['mnt-wd500.mount', CONTAINERD, HOME_ASSISTANT],
     });
     expect(r.status).toBe(0);
-    expect(r.startCalls).toEqual(['mnt-wd500.mount', PM2, RUNNER]);
+    expect(r.startCalls).toEqual(['mnt-wd500.mount', CONTAINERD, HOME_ASSISTANT]);
     expect(r.telegram).toEqual([]);
     expect(r.stderr).toBe('');
   });
@@ -197,30 +202,34 @@ describe('odroid-disk-recover.sh', () => {
   test('a unit down with no job: the chain missed it, start it and warn the admin', () => {
     const r = run({
       present: [WD500, STORAGE],
-      units: { 'mnt-wd500.mount': 'failed', [PM2]: 'inactive', [RUNNER]: 'inactive' },
+      units: {
+        'mnt-wd500.mount': 'failed',
+        [CONTAINERD]: 'inactive',
+        [HOME_ASSISTANT]: 'inactive',
+      },
     });
     expect(r.status).toBe(0);
-    expect(r.startCalls).toEqual(['mnt-wd500.mount', PM2, RUNNER]);
+    expect(r.startCalls).toEqual(['mnt-wd500.mount', CONTAINERD, HOME_ASSISTANT]);
     expect(r.telegram).toHaveLength(1);
     expect(r.telegram[0]).toContain(
-      "the disk's unit chain missed these, started them: mnt-wd500.mount pm2-www-data.service",
+      "the disk's unit chain missed these, started them: mnt-wd500.mount containerd.service",
     );
-    expect(r.stderr).toContain(`WARNING: started ${PM2}`);
+    expect(r.stderr).toContain(`WARNING: started ${CONTAINERD}`);
   });
 
   test('a queued chain job that fails: alert names the unit, fails', () => {
     const r = run({
       present: [WD500, STORAGE],
-      units: { [PM2]: 'inactive' },
-      queued: [PM2],
-      failing: [PM2],
+      units: { [CONTAINERD]: 'inactive' },
+      queued: [CONTAINERD],
+      failing: [CONTAINERD],
     });
     expect(r.status).toBe(1);
-    expect(r.telegram[0]).toContain(`would not start after the disk appeared: ${PM2}`);
+    expect(r.telegram[0]).toContain(`would not start after the disk appeared: ${CONTAINERD}`);
   });
 
   test('units are checked only after the boot transaction has finished', () => {
-    const r = run({ present: [WD500, STORAGE], units: { [PM2]: 'failed' } });
+    const r = run({ present: [WD500, STORAGE], units: { [CONTAINERD]: 'failed' } });
     const settle = r.calls.indexOf('is-system-running --wait');
     expect(settle).toBeGreaterThanOrEqual(0);
     expect(settle).toBeLessThan(r.calls.findIndex((c) => c.startsWith('is-active ')));
@@ -272,7 +281,7 @@ describe('odroid-disk-recover.sh', () => {
   test('WD500 never shows up: starts nothing on it, alerts and fails', () => {
     const r = run({
       present: [STORAGE],
-      units: { 'mnt-wd500.mount': 'failed', [PM2]: 'inactive' },
+      units: { 'mnt-wd500.mount': 'failed', [CONTAINERD]: 'inactive' },
       waitSec: 20,
     });
     expect(r.status).toBe(1);
@@ -285,8 +294,8 @@ describe('odroid-disk-recover.sh', () => {
     expect(r.telegram[0]).toContain(
       `USB disk did not appear at boot (waited 20s): wd500 (${WD500})`,
     );
-    expect(r.telegram[0]).toContain(PM2);
-    expect(r.telegram[0]).not.toContain(SWAP);
+    expect(r.telegram[0]).toContain(CONTAINERD);
+    expect(r.telegram[0]).not.toContain(STORAGE_SFTP);
     expect(r.telegram[0]).toContain('systemctl start odroid-disk-recover');
   });
 
@@ -296,30 +305,30 @@ describe('odroid-disk-recover.sh', () => {
     expect(r.calls).toEqual([]);
     expect(r.telegram).toHaveLength(1);
     expect(r.telegram[0]).toContain(`wd500 (${WD500}) storage (${STORAGE})`);
-    expect(r.telegram[0]).toContain(PM2);
-    expect(r.telegram[0]).toContain(SWAP);
+    expect(r.telegram[0]).toContain(CONTAINERD);
+    expect(r.telegram[0]).toContain(STORAGE_SFTP);
   });
 
   test('a unit that will not start: the rest still start, alert names it, fails', () => {
     const r = run({
       present: [WD500, STORAGE],
-      units: { [PM2]: 'failed', [RUNNER]: 'failed' },
-      failing: [PM2],
+      units: { [CONTAINERD]: 'failed', [HOME_ASSISTANT]: 'failed' },
+      failing: [CONTAINERD],
     });
     expect(r.status).toBe(1);
-    expect(r.startCalls).toEqual([PM2, RUNNER]);
-    expect(r.stderr).toContain(`ERROR: could not start ${PM2}`);
+    expect(r.startCalls).toEqual([CONTAINERD, HOME_ASSISTANT]);
+    expect(r.stderr).toContain(`ERROR: could not start ${CONTAINERD}`);
     expect(r.telegram).toHaveLength(1);
-    expect(r.telegram[0]).toContain(`would not start after the disk appeared: ${PM2}`);
-    expect(r.telegram[0]).toContain(`started them: ${RUNNER}`);
+    expect(r.telegram[0]).toContain(`would not start after the disk appeared: ${CONTAINERD}`);
+    expect(r.telegram[0]).toContain(`started them: ${HOME_ASSISTANT}`);
     // #172: one hint for the whole alert, not one per section.
     expect(r.telegram[0]?.split('journalctl -b -u odroid-disk-recover')).toHaveLength(2);
   });
 
-  test('storage swap left down: started on its own, WD500 untouched', () => {
-    const r = run({ present: [WD500, STORAGE], units: { [SWAP]: 'inactive' } });
+  test('storage SFTP left down: started on its own, WD500 untouched', () => {
+    const r = run({ present: [WD500, STORAGE], units: { [STORAGE_SFTP]: 'inactive' } });
     expect(r.status).toBe(0);
-    expect(r.startCalls).toEqual([SWAP]);
+    expect(r.startCalls).toEqual([STORAGE_SFTP]);
     expect(r.telegram).toHaveLength(1);
   });
 
@@ -327,12 +336,12 @@ describe('odroid-disk-recover.sh', () => {
     const r = run({
       args: ['--dry-run'],
       present: [STORAGE],
-      units: { [SWAP]: 'inactive', [PM2]: 'failed' },
+      units: { [STORAGE_SFTP]: 'inactive', [CONTAINERD]: 'failed' },
     });
     expect(r.status).toBe(1);
     expect(r.startCalls).toEqual([]);
     expect(r.telegram).toEqual([]);
-    expect(r.stdout).toContain(`[dry-run] would start ${SWAP}`);
+    expect(r.stdout).toContain(`[dry-run] would start ${STORAGE_SFTP}`);
     expect(r.stdout).toContain('[dry-run] would alert: 🚨');
     expect(r.stdout).toContain(`wd500 (${WD500})`);
     // Nothing was started, so there is no journal of it to point at.
@@ -400,8 +409,12 @@ describe('odroid-disk-recover.sh', () => {
   });
 
   test('late recovery whose alert is lost fails the unit: nobody else would know', () => {
-    const r = run({ present: [WD500, STORAGE], units: { [PM2]: 'failed' }, telegramStatus: '000' });
-    expect(r.startCalls).toEqual([PM2]);
+    const r = run({
+      present: [WD500, STORAGE],
+      units: { [CONTAINERD]: 'failed' },
+      telegramStatus: '000',
+    });
+    expect(r.startCalls).toEqual([CONTAINERD]);
     expect(r.status).toBe(1);
   });
 

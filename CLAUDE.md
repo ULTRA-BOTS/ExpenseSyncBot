@@ -59,6 +59,14 @@ the checkout or git-ignored before offloading — tests need no credentials.
 `server-run --status` lists the remote checkouts; run `server-run --clean` when you finish a task so
 stale checkouts do not pile up on the server.
 
+### Odroid storage maintenance
+
+Disk letters can change after USB re-enumeration while stale mounts still hold the old device.
+Admission must match the UUID device's current major/minor identity, its live sysfs entry,
+and the visible writable mount ancestry; a UUID symlink alone is insufficient. Never use
+`ls` as a watchdog probe on a failing filesystem. The durable SFTP and swap migration is
+in `docs/odroid-storage-sftp.md`; preserve its quarantine and the November 20 service exclusions.
+
 ### Deployment
 
 **Auto-deploy via GitHub Actions** on every push to `main`. The pipeline runs typecheck → lint → tests → deploy on the self-hosted runner on the home server (`bananapi-esb` on bananapi-m4) → PM2 reload. If tests fail, deploy is blocked.

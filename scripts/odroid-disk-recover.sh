@@ -39,6 +39,26 @@
 # Requires: bash >= 4.4, systemctl, timeout, curl, jq.
 set -uo pipefail
 
+# >>> odroid-storage private run log >>>
+case "${TMPDIR:-/tmp}" in
+  /tmp|/tmp/*) odroid_log_parent="${TMPDIR:-/tmp}" ;;
+  *) odroid_log_parent=/tmp ;;
+esac
+odroid_log_dir=$(mktemp -d "$odroid_log_parent/odroid-disk-recover.XXXXXXXX") || exit 1
+odroid_log_file="$odroid_log_dir/run.log"
+(umask 077; : > "$odroid_log_file") || exit 1
+exec > >(tee -a "$odroid_log_file") 2> >(tee -a "$odroid_log_file" >&2)
+odroid_log_started=$SECONDS
+# shellcheck disable=SC2329 # Invoked indirectly by the EXIT trap below.
+odroid_log_finish() {
+  local odroid_log_status=$?
+  printf '%s complete exit=%s elapsed=%ss log=%s\n' "$(date -Is)" "$odroid_log_status" "$((SECONDS - odroid_log_started))" "$odroid_log_file"
+  return "$odroid_log_status"
+}
+printf '%s start log=%s\n' "$(date -Is)" "$odroid_log_file"
+trap 'odroid_log_finish' EXIT
+# <<< odroid-storage private run log <<<
+
 WD500_UUID="${WD500_UUID:-83c5bd3c-2cfa-494e-b0a5-17d3c92d0925}"
 STORAGE_UUID="${STORAGE_UUID:-8da3f69e-6c2d-4028-8a0e-c344f0922fbb}"
 WAIT_SEC="${WAIT_SEC:-900}"
@@ -51,8 +71,8 @@ ALERT_ENV_FILE="${ALERT_ENV_FILE:-/opt/hypercal/.env}"
 ALERT_ATTEMPTS=3
 ALERT_RETRY_SEC=30
 
-# Start order matters only for how soon each unit is back: mounts, then the prod bot's
-# path (caddy, pm2, its runner), then the docker stack, whose ha-compose can take minutes.
+# Mounts precede their runtime services. Caddy, PM2 and the bot runner moved to
+# bananapi-m4 on 2026-11-20; never start a duplicate on Odroid.
 WD500_UNITS=(
   mnt-wd500.mount
   var-www-ExpenseSyncBot.mount
@@ -61,16 +81,14 @@ WD500_UNITS=(
   var-lib-containerd.mount
   var-lib-docker.mount
   home-ultra.mount
-  caddy.service
-  pm2-www-data.service
-  actions.runner.alex-mextner-ExpenseSyncBot.odroid.service
   containerd.service
   docker.service
   ha-compose.service
+  'mnt-wd500-odroid\x2drt-swapfile.swap'
 )
 STORAGE_UNITS=(
   mnt-storage.mount
-  'mnt-storage-odroid\x2drt-swapfile.swap'
+  'odroid-storage-sftp.service'
 )
 
 MODE=run
