@@ -1,0 +1,52 @@
+{
+  "at": "2026-12-05T06:29:49.344375+00:00",
+  "project": "expensesyncbot",
+  "destination": {
+    "at": "2026-12-05T00:59:05.609866+00:00",
+    "project": "expensesyncbot",
+    "source_count": 20,
+    "canonical_project": "https://github.com/alex-mextner/ExpenseSyncBot",
+    "canonical_github_readback": {
+      "full_name": "alex-mextner/ExpenseSyncBot",
+      "private": false,
+      "html_url": "https://github.com/alex-mextner/ExpenseSyncBot",
+      "archived": false
+    },
+    "repository": "alex-mextner/archive-expensesyncbot-worktrees",
+    "clone_url": "https://github.com/alex-mextner/archive-expensesyncbot-worktrees.git",
+    "html_url": "https://github.com/alex-mextner/archive-expensesyncbot-worktrees",
+    "private": true,
+    "owner_id": 111590326,
+    "created_this_run": true,
+    "existing_project_private": false,
+    "actions_enabled": false,
+    "ci_policy": "Actions disabled and read back before any source/history push; no collaborators added."
+  },
+  "containers": [
+    {
+      "id": "2049-16307080",
+      "original_path": "/run/media/ultra/backups/backups/odroid-wd500-20261114/data/mac-backups/root/archive/xp/ExpenseSyncBot__wt__ask-user-tool.tar.zst",
+      "original_signature": {
+        "device": 2049,
+        "inode": 16307080,
+        "mode": 420,
+        "bytes": 11675,
+        "mtime_ns": 1790445241779667139,
+        "ctime_ns": 1794678797537632885,
+        "uid": 1000,
+        "gid": 1000,
+        "nlink": 1
+      },
+      "archive_path": "sources/2049-16307080/original.tar.zst",
+      "archive_sha256": "5f16adeb4445137ad3c60e7f006466508af33f2a16a08d25dcc20536a6589c7f",
+      "archive_bytes": 11675,
+      "decoded_tar_sha256": "e4be45059fdfc1b8712aa131e6d236fbe60d61bd2c1ece3a4619a07c7a5ecb3b",
+      "manifest_path": "sources/2049-16307080/manifest.json",
+      "manifest_sha256": "a0aabd2bcc050b990f9ea6ea3fe590390ac1580523aa37f448f1b349d61d66fd",
+      "member_count": 18,
+      "logical_regular_member_count": 13,
+      "scan_receipt_sha256": "3e250f9f527588738dc789bd6a1f01ff5f019ebbc28c06c00fe894d5a65f1fe4"
+    }
+  ],
+  "scope": "Private preservation of exact named backup container files; this index does not authorize or report original-file deletion."
+}
