@@ -1,0 +1,7 @@
+{
+  "at": "2026-12-05T04:10:08.608166+00:00",
+  "approved": true,
+  "reviewer": "parent /root",
+  "proposal_sha256": "5e808a8826da847510033b1451f35d02a656cf7e77bd6792057bcc9e45c0fd8e",
+  "evidence": "Root RDC1411685 verified all four exact fingerprints, source/report/baseline/adjudication/binary hashes, immutable known prior plan semantics, fresh private prior plan normal-reader bytes and full gzip restoration. Only these per-scope native baselines approved; require native zero and normal private proof push/readback."
+}

@@ -1,0 +1,12 @@
+[
+  {
+    "original_name": "exact-plan.json",
+    "artifact_name": "exact-plan.json.gz",
+    "uncompressed_sha256": "fb99272c54ede61938a545236cac3af6ce8c67b3240d8446113ec849aa384857",
+    "uncompressed_bytes": 113306182,
+    "compressed_sha256": "9455ada62ea0ac9618cd4bc9e3ad00142116b533e99113c960d1728f98ef77e7",
+    "compressed_bytes": 4221521,
+    "format": "gzip with standard JSON payload",
+    "restoration": "Decompress with a standard gzip reader; compare the resulting SHA256 before use."
+  }
+]

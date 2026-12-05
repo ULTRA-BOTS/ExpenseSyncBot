@@ -1,0 +1,10 @@
+{
+  "approved": true,
+  "approved_by": "parent /root exact ESB2 source and generated inventory proof with cross-batch inode metadata ledger; RDC1038184",
+  "at": "2026-12-05T03:13:29.204906+00:00",
+  "plan_sha256": "4bbf282f17ae42ad8ce283cc8bcfa6a9ebc9bbe0e4638f61ee214c7c83d011db",
+  "remote_script_sha256": "819a270dbb85f2cceb72385636502f1e5c75c6032f28e8a10fc92223db21c4cd",
+  "local_script_sha256": "cf8a874e0e982473aa8b9edb060dca9f8402a1dc3fbb8c70950fdb9ad0ebd793",
+  "verification_receipt_sha256": "e694fc73a0fcec0f14dfbb03833dd42b5476cb1a810e218010b45a01ab7acbe7",
+  "scope": "Only three literal roots, two worktree copies and one copied registration; no opaque files. Cross-batch inode ledger saved per root and normal/exception exit, not a per-unlink/SIGKILL journal."
+}

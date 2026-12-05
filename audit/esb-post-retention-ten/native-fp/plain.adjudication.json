@@ -1,0 +1,50 @@
+{
+  "scope": "plain",
+  "findings": [
+    {
+      "fingerprint": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/execution-receipt.json:generic-api-key:18976",
+      "rule": "generic-api-key",
+      "file": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/execution-receipt.json",
+      "line": 18976,
+      "classification": "exact SHA256 of previously reviewed and privately published deletion plan, stored as metadata key",
+      "source_evidence": {
+        "source_path": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/execution-receipt.json",
+        "source_sha256": "b0a7da4fa4b9498dd258f9de38faf1f13bde47cdada3b2c1d68de8f7acf705d3",
+        "source_bytes": 31380014,
+        "line": 18976,
+        "json_semantic_path": "remote_receipt.prior_inode_transitions_verified.ledgers[0].key",
+        "known_prior_plan_sha256": "4bbf282f17ae42ad8ce283cc8bcfa6a9ebc9bbe0e4638f61ee214c7c83d011db",
+        "prior_plan_path": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/delete-plan-esb-generated-two.json",
+        "prior_plan_publication_ref": "refs/heads/archive/odroid-cleanup-proof-20261205/esb-generated-two",
+        "prior_plan_publication_sha": "c90b43abf51b73349245178c3ca8a9df2d70de4a",
+        "prior_plan_publication_path": "audit/esb-generated-two/exact-plan.json",
+        "source_value_not_a_credential": true
+      },
+      "compressed_artifact": null
+    },
+    {
+      "fingerprint": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/exact-plan.json:generic-api-key:2860199",
+      "rule": "generic-api-key",
+      "file": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/exact-plan.json",
+      "line": 2860199,
+      "classification": "exact SHA256 of previously reviewed and privately published deletion plan, stored as metadata key",
+      "source_evidence": {
+        "source_path": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/exact-plan.json",
+        "source_sha256": "fb99272c54ede61938a545236cac3af6ce8c67b3240d8446113ec849aa384857",
+        "source_bytes": 113306182,
+        "line": 2860199,
+        "json_semantic_path": "prior_inode_ledgers[0].key",
+        "known_prior_plan_sha256": "4bbf282f17ae42ad8ce283cc8bcfa6a9ebc9bbe0e4638f61ee214c7c83d011db",
+        "prior_plan_path": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/delete-plan-esb-generated-two.json",
+        "prior_plan_publication_ref": "refs/heads/archive/odroid-cleanup-proof-20261205/esb-generated-two",
+        "prior_plan_publication_sha": "c90b43abf51b73349245178c3ca8a9df2d70de4a",
+        "prior_plan_publication_path": "audit/esb-generated-two/exact-plan.json",
+        "source_value_not_a_credential": true
+      },
+      "compressed_artifact": null
+    }
+  ],
+  "report_sha256": "913bf44246cebd115cf5e52559835dcc6c51d297b92401c47186dfb2742d6c1a",
+  "native_binary_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+  "native_policy": "unchanged built-in config; no config environment override, no cwd/audit .gitleaks.toml"
+}
