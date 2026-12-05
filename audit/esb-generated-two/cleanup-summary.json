@@ -1,0 +1,134 @@
+{
+  "at": "2026-12-05T03:13:58.581806+00:00",
+  "project": "expensesyncbot",
+  "batch": "esb-generated-two",
+  "source_archive_ref": "refs/heads/archive/odroid-worktrees-20261205",
+  "source_archive_sha": "918241c40a1a26a6fc39361f69e79f8fc3941379",
+  "worktree_copies_removed": 2,
+  "copied_gitdirs_removed": 1,
+  "regular_files_verified": 663,
+  "symlink_targets_verified": 23,
+  "verified_bytes": 8264462,
+  "source_ids": [
+    "0ef9de06f964",
+    "88574d4e0f5f"
+  ],
+  "removed": [
+    {
+      "path": "/mnt/wd500/home-offload/backups/do-ams3-20261009/fs/var/www/ExpenseSyncBot/.claude/worktrees/feature/bank-integration",
+      "source_id": "88574d4e0f5f",
+      "source_inode": 7610616,
+      "files": 5114,
+      "generated_entries": 4916,
+      "directories": 731,
+      "completed_at": "2026-12-05T03:13:48.446633+00:00"
+    },
+    {
+      "path": "/mnt/wd500/home-offload/backups/do-ams3-20261009/fs/var/www/ExpenseSyncBot/.claude/worktrees/wt/20261009-215644",
+      "source_id": "0ef9de06f964",
+      "source_inode": 7613968,
+      "files": 13460,
+      "generated_entries": 13000,
+      "directories": 1301,
+      "completed_at": "2026-12-05T03:13:50.780774+00:00"
+    },
+    {
+      "path": "/mnt/wd500/home-offload/backups/do-ams3-20261009/fs/var/www/ExpenseSyncBot/.git/worktrees/20261009-215644",
+      "source_id": "0ef9de06f964",
+      "source_inode": 7744212,
+      "files": 7,
+      "generated_entries": 0,
+      "directories": 1,
+      "completed_at": "2026-12-05T03:13:51.393644+00:00"
+    }
+  ],
+  "filesystem_before": {
+    "at": "2026-12-05T03:13:30.181665+00:00",
+    "path": "/mnt/wd500",
+    "available_bytes": 68880302080,
+    "free_bytes": 93902417920
+  },
+  "filesystem_after": {
+    "at": "2026-12-05T03:13:58.365885+00:00",
+    "path": "/mnt/wd500",
+    "available_bytes": 68915511296,
+    "free_bytes": 93937627136
+  },
+  "observed_available_byte_change_including_concurrent_host_activity": 35209216,
+  "generated_entries_removed_without_body_reads": 17916,
+  "generated_root_proofs": [
+    {
+      "key": "88574d4e0f5f:node_modules",
+      "source_id": "88574d4e0f5f",
+      "relative": "node_modules",
+      "path": "/mnt/wd500/home-offload/backups/do-ams3-20261009/fs/var/www/ExpenseSyncBot/.claude/worktrees/feature/bank-integration/node_modules",
+      "kind": "node_modules",
+      "disposition": "generated-provenance-with-preexisting-index-gap-proposal",
+      "all_stage_absence_proved": false,
+      "preexisting_index_metadata_gap": true,
+      "file_count": 4916,
+      "directory_count": 700,
+      "files_metadata_sha256": "b5f8a67de30c0410dbb65575b22cfb36d1df5cdb4e49bc3defb50c6e0c4abce7",
+      "directories_metadata_sha256": "7a1f99b6fdc5555dfa5bdfb914be4ef9cbed2a489685693a6737a2180c1da516",
+      "inventory_sha256": "58283254e8a0d6a430ec9b786c9b6056d1b5cc72632f08b93b569194a81b6aa2",
+      "publication": {
+        "project": "expensesyncbot",
+        "repository": "alex-mextner/archive-expensesyncbot-worktrees",
+        "ref": "refs/heads/archive/odroid-generated-provenance-20261205-v2",
+        "sha": "db0d03037ca358ccd694c6d3a75a80f6bc1e490c",
+        "proof_path": "audit/generated-provenance-v2/proof.json",
+        "proof_sha256": "d69e465277f50c7615cea2e52cacc4573aa9fe0d7db4118d1050361b42511435"
+      },
+      "published_inventory_path": "audit/generated-provenance-v2/inventories/88574d4e0f5f-dba27c31aad9.json",
+      "no_generated_file_body_read_required": true
+    },
+    {
+      "key": "0ef9de06f964:node_modules",
+      "source_id": "0ef9de06f964",
+      "relative": "node_modules",
+      "path": "/mnt/wd500/home-offload/backups/do-ams3-20261009/fs/var/www/ExpenseSyncBot/.claude/worktrees/wt/20261009-215644/node_modules",
+      "kind": "node_modules",
+      "disposition": "generated-regenerable-proposal",
+      "all_stage_absence_proved": true,
+      "preexisting_index_metadata_gap": false,
+      "file_count": 13000,
+      "directory_count": 1243,
+      "files_metadata_sha256": "9c2578f66cbae51846e918c08b43cb33242f653ba3bb320f98a1c74dc08aa083",
+      "directories_metadata_sha256": "4503ea07321d2c6a469c40b7a7a24b2caa2f48fee7acc8c4c1558166d11cba5f",
+      "inventory_sha256": "f4b1716684d924766455279e6d53cf17ab7503864024677476be8644e3dfd59a",
+      "publication": {
+        "project": "expensesyncbot",
+        "repository": "alex-mextner/archive-expensesyncbot-worktrees",
+        "ref": "refs/heads/archive/odroid-generated-provenance-20261205-v2",
+        "sha": "db0d03037ca358ccd694c6d3a75a80f6bc1e490c",
+        "proof_path": "audit/generated-provenance-v2/proof.json",
+        "proof_sha256": "d69e465277f50c7615cea2e52cacc4573aa9fe0d7db4118d1050361b42511435"
+      },
+      "published_inventory_path": "audit/generated-provenance-v2/inventories/0ef9de06f964-dba27c31aad9.json",
+      "no_generated_file_body_read_required": true
+    }
+  ],
+  "primary_checkout_and_common_objects_removed": false,
+  "retained_original_common_store_dependencies": [],
+  "history_upload_scope": "available-history-pinned",
+  "opaque_files_moved": 0,
+  "opaque_retention_dependencies": [],
+  "per_source_history_recovery": [
+    {
+      "source_id": "0ef9de06f964",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    },
+    {
+      "source_id": "88574d4e0f5f",
+      "metadata_unavailable_at_discovery": true,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Copied Git metadata was already unavailable at discovery; current raw source bytes and original Git pointer are archived, without claiming recoverable unavailable history."
+    }
+  ]
+}
