@@ -1,0 +1,74 @@
+{
+  "at": "2026-12-05T04:06:46.976124+00:00",
+  "kind": "bounded-native-metadata-checksum-false-positive",
+  "project": "expensesyncbot",
+  "batch": "esb-post-retention-ten",
+  "native_binary": "/home/ultra/.local/bin/gitleaks",
+  "native_binary_sha256": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+  "native_working_directory": "/home/ultra",
+  "policy": "unchanged built-in native scanner policy, no configuration override",
+  "bindings": [
+    {
+      "scope": "plain",
+      "report": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/deletion-proof-expensesyncbot-scan.json",
+      "report_sha256": "913bf44246cebd115cf5e52559835dcc6c51d297b92401c47186dfb2742d6c1a",
+      "baseline": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/native-fp/esb10-proof/plain.baseline.json",
+      "baseline_sha256": "913bf44246cebd115cf5e52559835dcc6c51d297b92401c47186dfb2742d6c1a",
+      "adjudication": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/native-fp/esb10-proof/plain.adjudication.json",
+      "adjudication_sha256": "381d7b0b9258992c55fbf39d05356569f64e47b8727079fe67d371ac06a576fe",
+      "findings": 2
+    },
+    {
+      "scope": "compressed",
+      "report": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/deletion-proof-expensesyncbot-compressed-scan.json",
+      "report_sha256": "296a2115347ff086f9b56a948a1fa5a3c9dc5c7265afadd738e8c85cf3fbc019",
+      "baseline": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/native-fp/esb10-proof/compressed.baseline.json",
+      "baseline_sha256": "296a2115347ff086f9b56a948a1fa5a3c9dc5c7265afadd738e8c85cf3fbc019",
+      "adjudication": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/native-fp/esb10-proof/compressed.adjudication.json",
+      "adjudication_sha256": "459b1ad0c328184dd3f232e8b394a91b59534e68f8d39e3c64c44c840f591a47",
+      "findings": 2
+    }
+  ],
+  "plain_sources": {
+    "execution-receipt.json": {
+      "source_path": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/verified-removal-esb-post-retention-ten-execute.json",
+      "source_sha256": "b0a7da4fa4b9498dd258f9de38faf1f13bde47cdada3b2c1d68de8f7acf705d3",
+      "source_bytes": 31380014,
+      "line": 18976,
+      "json_semantic_path": "remote_receipt.prior_inode_transitions_verified.ledgers[0].key",
+      "historical_scanner_input_path": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/execution-receipt.json",
+      "current_immutable_proof_source": true
+    },
+    "exact-plan.json": {
+      "source_path": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/delete-plan-esb-post-retention-ten.json",
+      "source_sha256": "fb99272c54ede61938a545236cac3af6ce8c67b3240d8446113ec849aa384857",
+      "source_bytes": 113306182,
+      "line": 2860199,
+      "json_semantic_path": "prior_inode_ledgers[0].key",
+      "historical_scanner_input_path": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/exact-plan.json",
+      "current_immutable_proof_source": true
+    }
+  },
+  "large_proof_artifacts": [
+    {
+      "original_name": "exact-plan.json",
+      "artifact_name": "exact-plan.json.gz",
+      "uncompressed_sha256": "fb99272c54ede61938a545236cac3af6ce8c67b3240d8446113ec849aa384857",
+      "uncompressed_bytes": 113306182,
+      "compressed_sha256": "9455ada62ea0ac9618cd4bc9e3ad00142116b533e99113c960d1728f98ef77e7",
+      "compressed_bytes": 4221521,
+      "format": "gzip with standard JSON payload",
+      "restoration": "Decompress with a standard gzip reader; compare the resulting SHA256 before use."
+    }
+  ],
+  "exact_current_plan_sha256": "fb99272c54ede61938a545236cac3af6ce8c67b3240d8446113ec849aa384857",
+  "prior_plan_sha256": "4bbf282f17ae42ad8ce283cc8bcfa6a9ebc9bbe0e4638f61ee214c7c83d011db",
+  "no_baseline_rerun_or_push_executed": true,
+  "scope_excludes_source_payload_or_secret_findings": true,
+  "derived_from": {
+    "path": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/esb10-proof-native-fp-proposal.json",
+    "sha256": "84e3aaae0d724bca6850114ae5cbc3bef51fadd8659d329258aebf9651003daa"
+  },
+  "version": 2,
+  "path_binding_note": "Plain native scan ran on the exact audit files named in the original redacted reports. The oversized plan was subsequently losslessly compressed in that audit directory. Current immutable raw plan and execution receipt remain at the canonical local evidence paths above, with byte-identical verified hashes. Original report File/fingerprints and baseline bytes are unchanged."
+}

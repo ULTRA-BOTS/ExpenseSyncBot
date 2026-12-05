@@ -1,0 +1,56 @@
+{
+  "at": "2026-12-05T04:10:27.830893+00:00",
+  "scope": "compressed",
+  "proposal_path": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/esb10-proof-native-fp-proposal-v2.json",
+  "proposal_sha256": "5e808a8826da847510033b1451f35d02a656cf7e77bd6792057bcc9e45c0fd8e",
+  "approval_path": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/native-fp-approved-esb10-proof.json",
+  "baseline_sha256": "296a2115347ff086f9b56a948a1fa5a3c9dc5c7265afadd738e8c85cf3fbc019",
+  "adjudication_sha256": "459b1ad0c328184dd3f232e8b394a91b59534e68f8d39e3c64c44c840f591a47",
+  "original_report_copy": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/native-fp/esb10-proof/compressed.original-report.json",
+  "original_report_sha256": "296a2115347ff086f9b56a948a1fa5a3c9dc5c7265afadd738e8c85cf3fbc019",
+  "native_command_without_baseline": [
+    "gitleaks",
+    "dir",
+    "--max-archive-depth",
+    "8",
+    "--redact",
+    "--no-banner",
+    "--no-color",
+    "--report-format",
+    "json",
+    "--report-path",
+    "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/deletion-proof-expensesyncbot-compressed-scan.json",
+    "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten"
+  ],
+  "native_command": [
+    "gitleaks",
+    "dir",
+    "--max-archive-depth",
+    "8",
+    "--redact",
+    "--no-banner",
+    "--no-color",
+    "--report-format",
+    "json",
+    "--report-path",
+    "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/deletion-proof-expensesyncbot-compressed-scan.json",
+    "--baseline-path",
+    "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/native-fp/esb10-proof/compressed.baseline.json",
+    "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten"
+  ],
+  "native_exit": 0,
+  "result_report_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+  "source_inputs": [
+    {
+      "name": "execution-receipt.json",
+      "sha256": "b0a7da4fa4b9498dd258f9de38faf1f13bde47cdada3b2c1d68de8f7acf705d3",
+      "bytes": 31380014
+    },
+    {
+      "name": "exact-plan.json",
+      "sha256": "fb99272c54ede61938a545236cac3af6ce8c67b3240d8446113ec849aa384857",
+      "bytes": 113306182
+    }
+  ],
+  "no_policy_or_rule_change": true
+}

@@ -1,0 +1,42 @@
+[
+ {
+  "RuleID": "generic-api-key",
+  "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+  "StartLine": 18976,
+  "EndLine": 18976,
+  "StartColumn": 13,
+  "EndColumn": 84,
+  "Match": "key\": \"REDACTED\"",
+  "Secret": "REDACTED",
+  "File": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/execution-receipt.json",
+  "SymlinkFile": "",
+  "Commit": "",
+  "Entropy": 3.78206,
+  "Author": "",
+  "Email": "",
+  "Date": "",
+  "Message": "",
+  "Tags": [],
+  "Fingerprint": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/execution-receipt.json:generic-api-key:18976"
+ },
+ {
+  "RuleID": "generic-api-key",
+  "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+  "StartLine": 2860199,
+  "EndLine": 2860199,
+  "StartColumn": 9,
+  "EndColumn": 80,
+  "Match": "key\": \"REDACTED\"",
+  "Secret": "REDACTED",
+  "File": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/exact-plan.json.gz",
+  "SymlinkFile": "",
+  "Commit": "",
+  "Entropy": 3.78206,
+  "Author": "",
+  "Email": "",
+  "Date": "",
+  "Message": "",
+  "Tags": [],
+  "Fingerprint": "/home/ultra/work/backup-odroid-cleanup-20261205/project-archives/expensesyncbot/audit/esb-post-retention-ten/exact-plan.json.gz:generic-api-key:2860199"
+ }
+]

@@ -1,0 +1,11 @@
+{
+  "approved": true,
+  "approved_by": "parent /root exact20-root post-retention plan, shared transition guard, private prior ledger and105ref review RDC1276336",
+  "at": "2026-12-05T03:50:22.795710+00:00",
+  "plan_sha256": "fb99272c54ede61938a545236cac3af6ce8c67b3240d8446113ec849aa384857",
+  "remote_script_sha256": "0909b126905bb0e5cd4ef9576a0163e8a993e5bd1acf51b60558c158018ac430",
+  "local_script_sha256": "cf8a874e0e982473aa8b9edb060dca9f8402a1dc3fbb8c70950fdb9ad0ebd793",
+  "verification_receipt_sha256": "18c2c60a5900d97b26b026261caa58da42839672a9b8255d34071a72ca1c5b3d",
+  "kernel_fixture_receipt_sha256": "f753189bd2448b11ec7b520e23e1c3ae47aeb18ee103f6c1e98024ee56e15960",
+  "scope": "Only10 preserved ESB worktree roots and10 plain registrations;10 opaque originals retained outside all roots; exact prior ESB2 inode transitions only."
+}
