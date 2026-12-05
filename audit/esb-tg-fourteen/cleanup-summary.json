@@ -1,0 +1,236 @@
+{
+  "at": "2026-12-05T02:47:08.376334+00:00",
+  "project": "expensesyncbot",
+  "batch": "esb-tg-fourteen",
+  "source_archive_ref": "refs/heads/archive/odroid-worktrees-20261205",
+  "source_archive_sha": "918241c40a1a26a6fc39361f69e79f8fc3941379",
+  "worktree_copies_removed": 8,
+  "copied_gitdirs_removed": 8,
+  "regular_files_verified": 3544,
+  "symlink_targets_verified": 8,
+  "verified_bytes": 47204191,
+  "source_ids": [
+    "0c6b9342ce98",
+    "6e88e07f3be3",
+    "766061c38812",
+    "c339f189723e",
+    "d6a34d76634c",
+    "d9fbbbb2b5a7",
+    "e72c6e7e633a",
+    "f2ebf25c37a4"
+  ],
+  "removed": [
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.claude/worktrees/fix-currency-input",
+      "source_id": "0c6b9342ce98",
+      "source_inode": 28748149,
+      "files": 296,
+      "directories": 42,
+      "completed_at": "2026-12-05T02:47:04.682723+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.git/worktrees/fix-currency-input",
+      "source_id": "0c6b9342ce98",
+      "source_inode": 28751389,
+      "files": 7,
+      "directories": 2,
+      "completed_at": "2026-12-05T02:47:04.768415+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.claude/worktrees/agent-ac47a32f7636b7574",
+      "source_id": "c339f189723e",
+      "source_inode": 28748146,
+      "files": 433,
+      "directories": 51,
+      "completed_at": "2026-12-05T02:47:04.847322+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.git/worktrees/agent-ac47a32f7636b7574",
+      "source_id": "c339f189723e",
+      "source_inode": 28751383,
+      "files": 8,
+      "directories": 1,
+      "completed_at": "2026-12-05T02:47:04.858925+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.worktrees/test-runner-118-20260913",
+      "source_id": "6e88e07f3be3",
+      "source_inode": 28751556,
+      "files": 454,
+      "directories": 57,
+      "completed_at": "2026-12-05T02:47:05.041196+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.git/worktrees/test-runner-118-20260913",
+      "source_id": "6e88e07f3be3",
+      "source_inode": 28751393,
+      "files": 9,
+      "directories": 2,
+      "completed_at": "2026-12-05T02:47:05.053149+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.worktrees/currency-safety-116-20260915",
+      "source_id": "766061c38812",
+      "source_inode": 28751552,
+      "files": 463,
+      "directories": 62,
+      "completed_at": "2026-12-05T02:47:05.200316+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.git/worktrees/currency-safety-116-20260915",
+      "source_id": "766061c38812",
+      "source_inode": 28751386,
+      "files": 9,
+      "directories": 2,
+      "completed_at": "2026-12-05T02:47:05.212045+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.worktrees/fix-forgejo-refs",
+      "source_id": "d6a34d76634c",
+      "source_inode": 28751553,
+      "files": 452,
+      "directories": 57,
+      "completed_at": "2026-12-05T02:47:05.316329+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.git/worktrees/fix-forgejo-refs",
+      "source_id": "d6a34d76634c",
+      "source_inode": 28751390,
+      "files": 9,
+      "directories": 2,
+      "completed_at": "2026-12-05T02:47:05.334366+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.worktrees/fx-117-20260913",
+      "source_id": "f2ebf25c37a4",
+      "source_inode": 28751555,
+      "files": 457,
+      "directories": 57,
+      "completed_at": "2026-12-05T02:47:05.422673+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.git/worktrees/fx-117-20260913",
+      "source_id": "f2ebf25c37a4",
+      "source_inode": 28751391,
+      "files": 9,
+      "directories": 2,
+      "completed_at": "2026-12-05T02:47:05.434025+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.worktrees/budget-ux-123",
+      "source_id": "e72c6e7e633a",
+      "source_inode": 28751551,
+      "files": 472,
+      "directories": 61,
+      "completed_at": "2026-12-05T02:47:05.506182+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.git/worktrees/budget-ux-123",
+      "source_id": "e72c6e7e633a",
+      "source_inode": 28751385,
+      "files": 9,
+      "directories": 2,
+      "completed_at": "2026-12-05T02:47:05.519367+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.worktrees/ai-providers-106",
+      "source_id": "d9fbbbb2b5a7",
+      "source_inode": 28751550,
+      "files": 457,
+      "directories": 59,
+      "completed_at": "2026-12-05T02:47:05.593148+00:00"
+    },
+    {
+      "path": "/mnt/wd500/mac-backups/root/macbook-20261002/home/xp/ExpenseSyncBot/.git/worktrees/ai-providers-106",
+      "source_id": "d9fbbbb2b5a7",
+      "source_inode": 28751384,
+      "files": 8,
+      "directories": 2,
+      "completed_at": "2026-12-05T02:47:05.604465+00:00"
+    }
+  ],
+  "filesystem_before": {
+    "at": "2026-12-05T02:46:40.389662+00:00",
+    "path": "/mnt/wd500",
+    "available_bytes": 68825120768,
+    "free_bytes": 93847236608
+  },
+  "filesystem_after": {
+    "at": "2026-12-05T02:47:08.298464+00:00",
+    "path": "/mnt/wd500",
+    "available_bytes": 68906381312,
+    "free_bytes": 93928497152
+  },
+  "observed_available_byte_change_including_concurrent_host_activity": 81260544,
+  "primary_checkout_and_common_objects_removed": false,
+  "retained_original_common_store_dependencies": [],
+  "history_upload_scope": "available-history-pinned",
+  "opaque_files_moved": 0,
+  "opaque_retention_dependencies": [],
+  "per_source_history_recovery": [
+    {
+      "source_id": "0c6b9342ce98",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    },
+    {
+      "source_id": "6e88e07f3be3",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    },
+    {
+      "source_id": "766061c38812",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    },
+    {
+      "source_id": "c339f189723e",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    },
+    {
+      "source_id": "d6a34d76634c",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    },
+    {
+      "source_id": "d9fbbbb2b5a7",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    },
+    {
+      "source_id": "e72c6e7e633a",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    },
+    {
+      "source_id": "f2ebf25c37a4",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": null,
+      "full_original_history_retained_locally": false,
+      "history_upload_scope": "available-history-pinned",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    }
+  ]
+}
