@@ -184,6 +184,30 @@ function economicFacts(row: RefreshableEvidence): string {
   ]);
 }
 
+/** Invoice fields belong to one snapshot; a partial update must not borrow its old counterpart. */
+export function mergeBankEvidenceRaw(
+  db: Database,
+  previous: string,
+  incoming: string,
+  preserveOmittedInvoice = false,
+): string {
+  return (
+    db
+      .query<{ raw: string }, [string, string, number]>(
+        `SELECT CASE WHEN ?1 = ?2 THEN ?1
+      WHEN json_valid(?1) AND json_valid(?2) THEN
+        json_patch(
+          CASE WHEN ?3 = 1
+            AND json_type(?1, '$.invoice_sum') IS NULL
+            AND json_type(?1, '$.invoice_currency') IS NULL
+          THEN ?2 ELSE json_remove(?2, '$.invoice_sum', '$.invoice_currency') END,
+          ?1)
+      ELSE ?1 END AS raw`,
+      )
+      .get(incoming, previous, preserveOmittedInvoice ? 1 : 0)?.raw ?? incoming
+  );
+}
+
 export class BankTransactionsRepository {
   constructor(private db: Database) {}
 
@@ -250,16 +274,7 @@ export class BankTransactionsRepository {
     mode: 'live' | 'historical',
     isBooked: boolean,
   ): RefreshableEvidence {
-    const merged =
-      this.db
-        .query<{ raw: string }, [string, string, string, string]>(
-          `SELECT CASE WHEN ?1 = ?2 THEN ?1
-          WHEN json_valid(?1) AND json_valid(?2) THEN
-            json_patch(json_remove(?3, '$.invoice_sum', '$.invoice_currency'), ?4)
-          ELSE ?1 END AS raw`,
-        )
-        .get(data.raw_data, current.raw_data, current.raw_data, data.raw_data)?.raw ??
-      data.raw_data;
+    const merged = mergeBankEvidenceRaw(this.db, current.raw_data, data.raw_data);
     const next = incomingEvidenceFields(current, data);
     return {
       ...next,

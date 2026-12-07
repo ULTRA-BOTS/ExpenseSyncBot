@@ -1319,3 +1319,83 @@ test('rollback reports protected expenses as retained instead of restored', asyn
     'Bank proposal remains committed locally; sheet delivery requires reconciliation',
   );
 });
+
+for (const nearMatch of [
+  { name: 'currency-only edit', currency: 'EUR', eurAmount: 20 },
+  { name: 'native amount with another EUR valuation', currency: 'USD', eurAmount: 19 },
+]) {
+  test(`an unparsed bank row prevents a separate ${nearMatch.name} from consuming its owner`, async () => {
+    const { groupId, id, expense } = seed('synced');
+    const otherRow = {
+      ...sheetRow(expense),
+      amounts: { [nearMatch.currency]: 20 },
+      eurAmount: nearMatch.eurAmount,
+    };
+    const bankBefore = db.query('SELECT * FROM bank_transactions').all();
+    errorsBySheet.set('CURRENT', [
+      { row: 2, date: expense.date, category: expense.category, currencies: ['USD', 'EUR'] },
+    ]);
+    rowsBySheet.set('CURRENT', [otherRow]);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await syncExpenses(groupId);
+      expect(result.updated).toEqual([]);
+      expect(result.added).toEqual([]);
+      expect(result.deleted).toEqual([]);
+      expect(result.unchanged).toBe(0);
+      expect(result.retainedBank).toEqual([expense]);
+      expect(result.skipped).toMatchObject([
+        { reason: 'ambiguous_bank_identity', currency: nearMatch.currency },
+      ]);
+      expect(service.expenses.findById(expense.id)).toEqual(expense);
+      expect(delivery(id)).toMatchObject({ expense_id: expense.id, sheet_state: 'synced' });
+      expect(db.query('SELECT * FROM bank_transactions').all()).toEqual(bankBefore);
+    }
+
+    // Once the malformed row is corrected, its strong exact match reserves its original bank identity.
+    errorsBySheet.clear();
+    rowsBySheet.set('CURRENT', [otherRow, sheetRow(expense)]);
+    const corrected = await syncExpenses(groupId);
+    expect(corrected.unchanged).toBe(1);
+    expect(corrected.added).toHaveLength(1);
+    expect(corrected.updated).toEqual([]);
+    expect(corrected.deleted).toEqual([]);
+    expect(corrected.skipped).toEqual([]);
+    expect(corrected.retainedBank).toEqual([]);
+    expect(service.expenses.findByGroupId(groupId, 100)).toHaveLength(2);
+    expect(service.expenses.findById(expense.id)).toEqual(expense);
+    expect(bankLink()).toBe(expense.id);
+    expect((await syncExpenses(groupId)).unchanged).toBe(2);
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+}
+
+test('an unrelated malformed row still allows strong exact bank matches and distinct new expenses', async () => {
+  const { groupId, expense } = seed('synced');
+  errorsBySheet.set('CURRENT', [
+    { row: 2, date: '2026-12-01', category: 'Travel', currencies: ['USD', 'EUR'] },
+  ]);
+  rowsBySheet.set('CURRENT', [
+    sheetRow(expense),
+    {
+      date: '2026-11-29',
+      category: 'Food',
+      comment: 'Separate lunch',
+      amounts: { EUR: 9 },
+      eurAmount: 9,
+      rate: null,
+    },
+  ]);
+  const result = await syncExpenses(groupId);
+  expect(result.unchanged).toBe(1);
+  expect(result.added).toMatchObject([{ currency: 'EUR', amount: 9, category: 'Food' }]);
+  expect(result.updated).toEqual([]);
+  expect(result.deleted).toEqual([]);
+  expect(result.retainedBank).toEqual([]);
+  expect(service.expenses.findById(expense.id)).toEqual(expense);
+  expect(bankLink()).toBe(expense.id);
+  expect(service.expenses.findByGroupId(groupId, 100)).toHaveLength(2);
+  expect(logger.error).not.toHaveBeenCalled();
+  expect(logger.warn).not.toHaveBeenCalled();
+});

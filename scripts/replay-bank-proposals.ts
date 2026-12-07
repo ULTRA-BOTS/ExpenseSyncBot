@@ -13,7 +13,7 @@ const currency = z.enum(SUPPORTED_CURRENCIES);
 const nullableText = z.string().nullable();
 const nullableNumber = z.number().nullable();
 const inputSchema = z.object({
-  asOf: z.string(), month: z.string(), displayCurrency: currency,
+  asOf: z.string(), month: z.string(), displayCurrency: currency, timezone: z.string().default('UTC'),
   transactions: z.array(z.object({
     id: z.number(), connection_id: z.number(), external_id: z.string(), account_id: nullableText,
     date: z.string(), time: nullableText, amount: z.number(), sign_type: z.enum(['debit', 'credit', 'reversal']),

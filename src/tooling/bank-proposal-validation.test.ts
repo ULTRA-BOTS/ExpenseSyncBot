@@ -6,7 +6,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { BankTransaction } from '../database/types';
+import { analyzeBankProposals } from '../services/bank/subscription-detection';
 import { account, tx } from '../services/bank/subscription-test-fixtures';
+import type { BankProposalCandidate, BankProposalInput } from '../services/bank/subscription-types';
 import { createMockLogger } from '../test-utils/mocks/logger';
 
 const log = createMockLogger();
@@ -84,13 +86,21 @@ interface Summary {
   unresolvedKnownPositiveCount: number;
   labelCoverage: Coverage;
   misses: { externalId: string; identityStatus: string; transactionId?: number }[];
-  proposalLabels: { labels: { connectionId?: number; transactionId: number }[] }[];
+  proposalLabels: {
+    candidate: BankProposalCandidate;
+    labels: { connectionId?: number; transactionId: number }[];
+  }[];
 }
 interface ReplayReport {
   minimumThree: Summary;
+  current: { subscriptions: BankProposalCandidate[] };
   evaluationCohort: { minimumThree: Summary };
 }
-function replay(transactions: BankTransaction[], labels: Label[]): ReplayReport {
+function replay(
+  transactions: BankTransaction[],
+  labels: Label[],
+  overrides: Partial<BankProposalInput> = {},
+): ReplayReport {
   const cwd = directory();
   const input = {
     asOf: '2026-11-03',
@@ -99,6 +109,7 @@ function replay(transactions: BankTransaction[], labels: Label[]): ReplayReport 
     transactions,
     accounts: [account, { ...account, id: 2, connection_id: 2, account_id: 'card-b' }],
     expenses: [],
+    ...overrides,
   };
   const inputPath = join(cwd, 'input.json');
   const labelsPath = join(cwd, 'labels.json');
@@ -122,6 +133,43 @@ function replay(transactions: BankTransaction[], labels: Label[]): ReplayReport 
   expect(result.stderr).toBe('');
   return JSON.parse(readFileSync(outputPath, 'utf8')) as ReplayReport;
 }
+test.each([
+  ['America/Los_Angeles', '2026-03-04T02:00:00Z', true],
+  ['Asia/Tokyo', '2026-03-03T15:30:00Z', false],
+  [undefined, '2026-03-04T02:00:00Z', false],
+] as const)('the replay CLI preserves the %s feedback calendar and defaults omitted timezone to UTC', (timezone, observedAt, visible) => {
+  const input: BankProposalInput = {
+    transactions: [tx(1, '2026-03-03', 20)],
+    accounts: [account],
+    expenses: [],
+    asOf: '2026-03-03',
+    month: '2026-03',
+    displayCurrency: 'USD',
+    ...(timezone === undefined ? {} : { timezone }),
+    paymentFeedback: [
+      {
+        connectionId: 1,
+        accountId: 'card-a',
+        merchantKey: 'example software',
+        currency: 'USD',
+        externalId: 'bank-1',
+        sourceDate: '2026-03-03',
+        observedAt,
+        purpose: 'manual',
+      },
+    ],
+  };
+  const runtime = analyzeBankProposals(input);
+  expect(runtime.subscriptions.some((candidate) => candidate.kind === 'manual_payment')).toBe(
+    visible,
+  );
+  const report = replay(input.transactions, [], input);
+  expect(report.current.subscriptions).toEqual(runtime.subscriptions);
+  expect(report.minimumThree.proposalLabels.map(({ candidate }) => candidate)).toEqual(
+    runtime.subscriptions,
+  );
+});
+
 function booked(id: number, connectionId = 1): BankTransaction {
   return tx(id, '2026-11-03', 20, {
     connection_id: connectionId,

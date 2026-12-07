@@ -923,6 +923,53 @@ test.each([
   );
 });
 
+test.each([
+  {
+    name: 'settlement fallback',
+    previousRaw: '{}',
+    invoice: { invoice_sum: 200, invoice_currency: 'USD' },
+  },
+  {
+    name: 'supported raw invoice',
+    previousRaw: '{"hold":false,"invoice_sum":20,"invoice_currency":"USD"}',
+    invoice: { invoice_sum: 200, invoice_currency: 'USD' },
+  },
+  {
+    name: 'supported currency change',
+    previousRaw: '{}',
+    invoice: { invoice_sum: 20, invoice_currency: 'EUR' },
+  },
+])('unsupported invoice metadata cannot hide a changed $name valuation', ({
+  previousRaw,
+  invoice,
+}) => {
+  seedUnlinkedSource('debit');
+  db.query(
+    'UPDATE bank_transactions SET invoice_amount=50000,invoice_currency=?,raw_data=? WHERE id=8',
+  ).run('UZS', previousRaw);
+  const before = db.query<BankTransaction, []>('SELECT * FROM bank_transactions WHERE id=8').get();
+  if (!before) throw new Error('Missing synthetic source');
+  expect(bankOriginalAmount(before)).toEqual({ amount: 20, currency: 'USD' });
+  const reviewed = inputWithNewSource();
+  expectPreviewAndApplyBlocked(
+    {
+      ...reviewed,
+      transactions: reviewed.transactions.map((tx) =>
+        tx.external_id === 'synthetic'
+          ? {
+              ...tx,
+              invoice_amount: 50000,
+              invoice_currency: 'UZS',
+              raw_data: JSON.stringify({ hold: false, ...invoice }),
+            }
+          : tx,
+      ),
+    },
+    'Reviewed bank evidence conflicts with an existing transaction',
+  );
+  expect(db.query('SELECT * FROM bank_transactions WHERE id=8').get()).toEqual(before);
+});
+
 test('unknown original invoice currency remains exact bank metadata while valuation uses known settlement', () => {
   const reviewed = input();
   const original = {
@@ -991,4 +1038,129 @@ test.each([
   expect(bootstrapBankProposals(db, reviewed, true)).toMatchObject({ newTransactions: 0 });
   expect(db.query('SELECT * FROM bank_transactions ORDER BY id').all()).toEqual(first);
   expect(db.query('SELECT count(*) AS n FROM expenses').get()).toEqual({ n: 0 });
+});
+
+function linkedUnsupportedInvoice(link: 'expense' | 'receipt', raw: string): void {
+  seedLinkedSource(link);
+  db.query(
+    'UPDATE bank_transactions SET invoice_amount=50000,invoice_currency=?,raw_data=? WHERE id=8',
+  ).run('UZS', raw);
+}
+function unsupportedInvoiceInput(raw: string, newSource = false) {
+  const reviewed = newSource ? inputWithNewSource() : input();
+  return {
+    ...reviewed,
+    transactions: reviewed.transactions.map((tx) =>
+      tx.external_id === 'synthetic'
+        ? { ...tx, invoice_amount: 50000, invoice_currency: 'UZS', raw_data: raw }
+        : tx,
+    ),
+  };
+}
+function expectReadOnlyExistingPreview(reviewed: unknown): void {
+  const original = snapshotHash(db);
+  const preview = Database.deserialize(db.serialize(), { readonly: true, strict: true });
+  try {
+    preview.exec('PRAGMA query_only=ON');
+    expect(bootstrapBankProposals(preview, reviewed)).toMatchObject({ newTransactions: 0 });
+    expect(snapshotHash(preview)).toBe(original);
+  } finally {
+    preview.close();
+  }
+}
+test.each([
+  { name: 'expense currency', link: 'expense', partial: { invoice_currency: 'EUR' } },
+  { name: 'receipt currency', link: 'receipt', partial: { invoice_currency: 'EUR' } },
+  { name: 'coincident settlement currency', link: 'expense', partial: { invoice_currency: 'USD' } },
+  { name: 'amount without currency', link: 'expense', partial: { invoice_sum: 20 } },
+] as const)('linked invoice projection never combines partial snapshots: $name', ({
+  link,
+  partial,
+}) => {
+  linkedUnsupportedInvoice(
+    link,
+    '{"hold":false,"invoice_sum":20,"invoice_currency":"UZS","bank_note":"retain"}',
+  );
+  const expenses = db.query('SELECT * FROM expenses ORDER BY id').all();
+  const receipts = db.query('SELECT * FROM receipts ORDER BY id').all();
+  const reviewed = unsupportedInvoiceInput(JSON.stringify({ hold: false, ...partial }));
+  expectReadOnlyExistingPreview(reviewed);
+  bootstrapBankProposals(db, reviewed, true);
+  const stored = db.query<BankTransaction, []>('SELECT * FROM bank_transactions WHERE id=8').get();
+  if (!stored) throw new Error('Missing synthetic linked source');
+  expect(stored).toMatchObject({
+    invoice_amount: 50000,
+    invoice_currency: 'UZS',
+    status: 'confirmed',
+    matched_expense_id: link === 'expense' ? 1 : null,
+    matched_receipt_id: link === 'receipt' ? 1 : null,
+  });
+  expect(bankOriginalAmount(stored)).toEqual({ amount: 20, currency: 'USD' });
+  expect(JSON.parse(stored.raw_data)).toEqual({ hold: false, bank_note: 'retain', ...partial });
+  expect(db.query('SELECT * FROM expenses ORDER BY id').all()).toEqual(expenses);
+  expect(db.query('SELECT * FROM receipts ORDER BY id').all()).toEqual(receipts);
+});
+test.each([
+  'expense',
+  'receipt',
+] as const)('linked invoice projection preserves raw invoice on hold-only %s refresh', (link) => {
+  linkedUnsupportedInvoice(
+    link,
+    '{"hold":false,"invoice_sum":20,"invoice_currency":"EUR","bank_note":"retain"}',
+  );
+  const reviewed = unsupportedInvoiceInput('{"hold":false}');
+  expectReadOnlyExistingPreview(reviewed);
+  const expenses = db.query('SELECT * FROM expenses ORDER BY id').all();
+  const receipts = db.query('SELECT * FROM receipts ORDER BY id').all();
+  bootstrapBankProposals(db, reviewed, true);
+  const stored = db.query<BankTransaction, []>('SELECT * FROM bank_transactions WHERE id=8').get();
+  if (!stored) throw new Error('Missing synthetic linked source');
+  expect(bankOriginalAmount(stored)).toEqual({ amount: 20, currency: 'EUR' });
+  expect(stored).toMatchObject({ invoice_amount: 50000, invoice_currency: 'UZS' });
+  expect(JSON.parse(stored.raw_data)).toEqual({
+    hold: false,
+    invoice_sum: 20,
+    invoice_currency: 'EUR',
+    bank_note: 'retain',
+  });
+  expect(db.query('SELECT * FROM expenses ORDER BY id').all()).toEqual(expenses);
+  expect(db.query('SELECT * FROM receipts ORDER BY id').all()).toEqual(receipts);
+});
+test('linked invoice projection blocks a complete raw valuation change before all writes', () => {
+  linkedUnsupportedInvoice('expense', '{"hold":false,"invoice_sum":20,"invoice_currency":"USD"}');
+  expectPreviewAndApplyBlocked(
+    unsupportedInvoiceInput('{"hold":false,"invoice_sum":200,"invoice_currency":"USD"}', true),
+    'Reviewed bank evidence conflicts with an existing transaction',
+  );
+});
+
+test.each([
+  'fresh',
+  'unlinked',
+  'expense-linked',
+] as const)('raw-only invoice is stable from first import through repeat: %s', (mode) => {
+  if (mode === 'unlinked') seedUnlinkedSource('debit');
+  if (mode === 'expense-linked') seedLinkedSource('expense');
+  const expenses = db.query('SELECT * FROM expenses ORDER BY id').all();
+  const receipts = db.query('SELECT * FROM receipts ORDER BY id').all();
+  const base = input();
+  const reviewed = {
+    ...base,
+    transactions: base.transactions.map((tx) => ({
+      ...tx,
+      invoice_amount: null,
+      invoice_currency: null,
+      raw_data: '{"hold":false,"invoice_sum":26,"invoice_currency":"EUR"}',
+    })),
+  };
+  const original = snapshotHash(db);
+  expect(bootstrapBankProposals(db, reviewed).newTransactions).toBe(mode === 'fresh' ? 1 : 0);
+  expect(snapshotHash(db)).toBe(original);
+  bootstrapBankProposals(db, reviewed, true);
+  const first = db.query('SELECT * FROM bank_transactions ORDER BY id').all();
+  expect(bootstrapBankProposals(db, reviewed, true).newTransactions).toBe(0);
+  expect(db.query('SELECT * FROM bank_transactions ORDER BY id').all()).toEqual(first);
+  expect(first[0]).toMatchObject({ invoice_amount: 26, invoice_currency: 'EUR' });
+  expect(db.query('SELECT * FROM expenses ORDER BY id').all()).toEqual(expenses);
+  expect(db.query('SELECT * FROM receipts ORDER BY id').all()).toEqual(receipts);
 });

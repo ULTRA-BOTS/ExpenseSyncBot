@@ -1,6 +1,6 @@
 # Issue 348 — subscription and month-end validation
 
-Status (2026-12-07): **the completed native review found blocking defects, now addressed in the integrated source. The final corrections passed 7,093 isolated tests and the required offline gates. A production-copy shadow passed full source/ledger conservation, repeat-import idempotence and evidence-assisted recognition; fresh closing native review remains pending. Live enablement remains disabled pending the separate release gates**. This document contains aggregate findings only. Private transactions, amounts, account identifiers, receipt contents and evaluation fixtures are kept outside the repository.
+Source-freeze record (2026-12-07): **all known closing native findings are corrected. The final code passed 7,112 isolated tests and required offline gates; the final actual production-copy confirmation passed preservation, idempotence and evidence-assisted recognition.** Fresh source-bound native review, CI, exact-head Stage QA and the separate production cutover are release gates. No live enablement occurred during validation. This document contains aggregate findings only; private financial evidence stays outside the repository.
 
 ## What was checked
 
@@ -334,3 +334,32 @@ The final target-local shadow completed successfully against source tree `8f7c8e
 On this actual merged history, the known cohort is **14/17 bank-only** and **17/17 with all nine verified prior anchors**, with **0/42 ordinary purchases**, **0/5 usage bills** and **four unresolved proposals**. All 101 labels resolve uniquely. This result is distinct from the canonical archive's 15/17 bank-only result: existing runtime rows and their historical dates were preserved instead of being overwritten to improve the benchmark. The merged current-state monthly result is **nine review-required cards, zero actionable cards and zero matched-source leakage**. All 439 collected settlement references carry valid bank-calendar dates. The one exact owner-supported manual top-up answer and a synthetic future top-up check pass without creating an expense.
 
 The target-local aggregate receipt is `/tmp/finbot-348-shadow-Yw5TpV/report.json`. Its successful shadow validates the current import and reconciliation contract. It does not migrate the live database, enable notifications, establish independent holdout accuracy or replace the fresh native source review, CI and stage release gates. Full-round native findings and regressions are mapped in [348-native-review-round2-dispositions.md](348-native-review-round2-dispositions.md).
+
+
+## 2026-12-07 — closing native findings and final source-freeze evidence
+
+Normal native run `9f3396ea6a956e58` completed **3 / 3 usable calls**, with zero failed calls and no degraded role. Its four entries covered three invariants: a malformed Sheet row combined with a valid bank near-match; effective invoice valuation behind unsupported metadata; and timezone preservation through the replay CLI. It correctly returned findings rather than approval. The ordinary checkpoint `64d07eae6f62bcbe494042ccfbfc87536b6072e3` created by native `--commit` is not a clean-review result.
+
+The corrections reserve strong exact Sheet matches before blocking non-exact bank ownership when parse errors exist. Bootstrap compares the actual retained monetary representation and shares its raw invoice projection with persistence: partial snapshots cannot borrow an old counterpart field, hold-only refreshes preserve an omitted pair, and coherent raw-only invoice metadata is normalized on the first import so the repeat does not change rows. The replay parser preserves an explicit group timezone and uses UTC only when omitted. The [review dispositions](348-native-review-round2-dispositions.md) bind every entry to direct regression evidence.
+
+### Final engineering gates
+
+Code tree `32b40dca343dffacad93779c8afd9e788286aa20` passed **7,112 tests across 281 isolated files**, with no failures. The exact full-suite command was `TEST_CONCURRENCY=6 nice -n 10 bun run test`, exit 0. TypeScript, project Biome, actual staged native lint and secret scanning also exited 0. Native lint reported zero errors, two inherited long-file warnings and zero incomplete gating analyses. Knip 6.51.1 exited 1 with JSON exactly equal to the previously verified 15-issue baseline; no threshold or configuration was relaxed. Source and index stayed unchanged through the gates. The private receipt is `/tmp/finbot-348-final-gates-20261207-jwmpxq2m/receipt.json`.
+
+### Actual canonical replay after preserving timezone
+
+The actual CLI reran on the same immutable canonical input, 101 connection-qualified labels and nine independently verified prior records. Its complete report was deeply equal to the previous qualified report except for the evaluator fingerprint. Bank-only recognition remains **15 / 17**, evidence-assisted recognition **17 / 17**, observed ordinary false proposals **0 / 42**, usage proposals **0 / 5**, and unresolved proposals **4**. All 101 label identities resolved uniquely. Input, label and seed bytes were unchanged.
+
+The detector implementation remains `d454e28b7dda4bc00a0e54d17df20a410414d3ad86d558b2485f11638289943e`. The evaluator is `e69d6563df1c71c62f9c0ab8a6e48b2bf8b0e777ea03e07a97095f3c7531cb87`; the private report hash is `81f7ef21eb48ef86da4d1c59f79bce8f2c97deb5979bcfc583601c0404ce0eee`, under `round3-cli-qv17sp2z/` in the canonical private directory. Only bootstrap code and its tests changed after that CLI execution; the kernel and evaluator were rechecked byte-for-byte in the final code tree.
+
+This archive-only input has no current expenses and yields 52 monthly review cards, zero actionable cards and zero leaked matched sources. It is distinct from the production-copy ledger scenario below; the two monthly counts must not be conflated.
+
+### Final actual production-copy confirmation
+
+The final target-local confirmation ran against checkpoint `71286d7af8ab3dd3e593d67344ab95897638b910`, code tree `32b40dca343dffacad93779c8afd9e788286aa20`, and the same private bootstrap candidate. It completed with exit 0 in 181.81 seconds; the report is `/tmp/finbot-348-confirm-6O7uif/report.json` on the target.
+
+All 426 original bank rows, 85 existing expense links, 126 stored-date differences, expenses and receipts were preserved. The isolated copy received 937 missing sources; a repeated import added zero sources and changed zero bank rows. The 460 imported own-account transfers stayed quiet. The live database was opened read-only and had zero changes; no production enablement occurred.
+
+The relevant merged-input digest differed from the earlier shadow, so the runner correctly declined reuse and performed a **new actual merged replay**. Bank-only recognition was **14 / 17**, while nine verified prior records produced **17 / 17**. Ordinary false proposals remained **0 / 42**, usage proposals **0 / 5**, unresolved proposals **4**, and qualified label coverage **101 / 101**. Monthly output remained **9 review cards, zero actionable cards and zero leaked matched sources**. The confirmed manual top-up evidence kept its original observation timestamp.
+
+These are source-freeze observations on the labelled cohort, not a guarantee for unseen merchants or a reconstruction of live bank-arrival timing. A fresh normal native result bound to the final staged content, normal CI and exact-head Stage QA remain separate release gates. Production bootstrap and notification enablement require their own target-local receipts after deployment.

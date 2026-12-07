@@ -2,7 +2,10 @@
 import type { Database } from 'bun:sqlite';
 import { z } from 'zod';
 import { SUPPORTED_CURRENCIES } from '../../config/constants';
-import { BankTransactionsRepository } from '../../database/repositories/bank-transactions.repository';
+import {
+  BankTransactionsRepository,
+  mergeBankEvidenceRaw,
+} from '../../database/repositories/bank-transactions.repository';
 import type { BankTransaction } from '../../database/types';
 import { bankMerchantIdentity, bankOriginalAmount, validDate } from './subscription-data';
 
@@ -399,7 +402,7 @@ function baselineMigrationReady(db: Database, input: BootstrapInput): boolean {
 }
 
 type InvoicePair = Pick<BankTransaction, 'invoice_amount' | 'invoice_currency'>;
-type InvoiceSource = InvoicePair & Pick<BankTransaction, 'raw_data'>;
+type InvoiceSource = InvoicePair & Pick<BankTransaction, 'raw_data' | 'amount' | 'currency'>;
 const rawInvoice = z.object({
   invoice_sum: z.number(),
   invoice_currency: z.string().min(1),
@@ -425,14 +428,33 @@ function hasCompleteInvoice(source: InvoicePair): boolean {
   return source.invoice_amount !== null && source.invoice_currency !== null;
 }
 
-function conflictingInvoice(existing: InvoiceSource, incoming: InvoiceSource): boolean {
+function hasAccountingLink(existing: ExistingBootstrapTransaction): boolean {
+  return existing.matched_expense_id !== null || existing.matched_receipt_id !== null;
+}
+
+function conflictingInvoice(
+  db: Database,
+  existing: ExistingBootstrapTransaction,
+  incoming: InvoiceSource,
+): boolean {
   const prior = coherentInvoice(existing);
   const next = coherentInvoice(incoming);
+  if (prior === null) return false;
+  // Unsupported invoice metadata is retained, while valuation can still use a raw pair.
+  const original = bankOriginalAmount(existing);
+  const rawData = mergeBankEvidenceRaw(
+    db,
+    existing.raw_data,
+    incoming.raw_data,
+    hasAccountingLink(existing),
+  );
+  const retained = bankOriginalAmount({ ...incoming, ...prior, raw_data: rawData });
   return (
-    prior !== null &&
-    next !== null &&
-    (prior.invoice_amount !== next.invoice_amount ||
-      prior.invoice_currency !== next.invoice_currency)
+    (next !== null &&
+      (prior.invoice_amount !== next.invoice_amount ||
+        prior.invoice_currency !== next.invoice_currency)) ||
+    original?.amount !== retained?.amount ||
+    original?.currency !== retained?.currency
   );
 }
 
@@ -440,7 +462,7 @@ function preserveExistingInvoice(
   tx: BootstrapTransaction,
   existing: InvoiceSource | null,
 ): BootstrapTransaction {
-  const retained = existing ? coherentInvoice(existing) : null;
+  const retained = (existing ? coherentInvoice(existing) : null) ?? coherentInvoice(tx);
   return retained ? { ...tx, ...retained } : tx;
 }
 
@@ -462,7 +484,7 @@ function checkedExistingTransaction(
     existing.date !== tx.date ||
     existing.account_id !== tx.account_id ||
     existing.sign_type !== tx.sign_type ||
-    conflictingInvoice(existing, tx)
+    conflictingInvoice(db, existing, tx)
   ) {
     throw new Error('Reviewed bank evidence conflicts with an existing transaction');
   }
@@ -482,15 +504,16 @@ function importTransaction(
     repository.storeOwnTransfer(tx, transfer.to);
     return;
   }
-  if (existing && (existing.matched_expense_id !== null || existing.matched_receipt_id !== null)) {
-    db.query(`UPDATE bank_transactions SET raw_data=json_patch(raw_data,?),
+  if (existing && hasAccountingLink(existing)) {
+    const rawData = mergeBankEvidenceRaw(db, existing.raw_data, tx.raw_data, true);
+    db.query(`UPDATE bank_transactions SET raw_data=?,
       invoice_amount=CASE WHEN invoice_amount IS NOT NULL AND invoice_currency IS NOT NULL
         THEN invoice_amount ELSE ? END,
       invoice_currency=CASE WHEN invoice_amount IS NOT NULL AND invoice_currency IS NOT NULL
         THEN invoice_currency ELSE ? END,
       booked_at=CASE WHEN json_type(?,'$.hold')='false' THEN COALESCE(booked_at,?) ELSE booked_at END
       WHERE id=?`).run(
-      tx.raw_data,
+      rawData,
       tx.invoice_amount ?? null,
       tx.invoice_currency ?? null,
       tx.raw_data,

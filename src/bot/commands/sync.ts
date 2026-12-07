@@ -244,6 +244,7 @@ function matchExactRows(
   result: SyncResult,
   proposalIds: Set<number>,
   ambiguousIds: Set<number>,
+  allowBankNativeFallback: boolean,
 ): { unmatchedSheetRows: UnmatchedSheetRow[]; exactMatched: Set<number> } {
   const exactMatched = new Set<number>();
   const unmatchedSheetRows: UnmatchedSheetRow[] = [];
@@ -267,13 +268,9 @@ function matchExactRows(
       unmatchedSheetRows.push({ row, parsed });
   }
   return {
-    unmatchedSheetRows: matchBankNativeRows(
-      unmatchedSheetRows,
-      dbPool,
-      proposalIds,
-      exactMatched,
-      result,
-    ),
+    unmatchedSheetRows: allowBankNativeFallback
+      ? matchBankNativeRows(unmatchedSheetRows, dbPool, proposalIds, exactMatched, result)
+      : unmatchedSheetRows,
     exactMatched,
   };
 }
@@ -765,8 +762,12 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
     result,
     proposalIds,
     ambiguousIds,
+    errors.length === 0,
   );
 
+  // Strong exact matches already reserved their rows. Any remaining bank owner may be an unparsed row.
+  // Hold its non-exact alternatives before another row can consume its identity or financial fields.
+  if (errors.length > 0) for (const id of proposalIds) ambiguousIds.add(id);
   const deletionProtectedIds = new Set([...protectedIds, ...ambiguousIds]);
   applyUnmatchedRows(
     {
@@ -782,8 +783,6 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
     },
     unmatchedSheetRows,
   );
-  // An unparsed row may be an edited bank expense, so absence from parsed rows is not deletion evidence.
-  if (errors.length > 0) for (const id of proposalIds) deletionProtectedIds.add(id);
   deleteOrphanedExpenses(dbPool, exactMatched, result, deletionProtectedIds, proposalIds, groupId);
 
   logger.info(

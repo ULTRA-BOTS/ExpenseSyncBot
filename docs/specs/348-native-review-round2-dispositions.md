@@ -1,4 +1,4 @@
-# Issue 348 — second native review dispositions
+# Issue 348 — native review dispositions
 
 Native run `88bc594acf57bc5b` completed 12 usable calls, with no failed calls or degraded roles. Its 35 entries are assigned exactly once to 21 invariants below. The ordinary checkpoint is `54b5afed913aa3863486dfb64d2a3667853768cb`. Further metadata and repeat-import requirements came from the actual production-copy shadow.
 
@@ -53,3 +53,16 @@ The transfer follow-up keeps unchanged classification fields in their original o
 | U4 | An old recorded purpose answer preserves the full newer series and expense rows while accepting valid feedback. |
 | U5 | Both sides of UTC midnight use the group calendar; real SQLite runtime and standalone inspector pass the explicit timezone. |
 | U6 | Real SQLite automatic cycle → refresh → first Record keeps one stable payload despite the monthly report period; the prior expense link remains intact. |
+
+
+## Closing run 9f3396ea6a956e58
+
+The normal closing run completed three usable calls, zero failures and no degraded role. It reported four entries across the three invariants below and created ordinary checkpoint `64d07eae6f62bcbe494042ccfbfc87536b6072e3`; its `passed` result is false. The corrections have direct regressions, bounded independent source review and the 7,112-test combined code gate. Fresh native verification of the final staged content remains a separate release step.
+
+| Native entry | Invariant and correction | Direct evidence |
+| --- | --- | --- |
+| Correctness P1 and quality P2, `sync.ts:786` | A malformed row cannot let a valid currency-only or changed-EUR row consume the original bank owner. Strong exact matches reserve their owners first; parse errors then block bank-native fallback and fuzzy reassignment for remaining owners. | `5b1fe4fc066110edbbf161111cc795d3765bb9d9ed6f49330f461b38dd368510`: two reproduced failures, 69 focused plus 31 neighboring tests; correction, repeated sync and unrelated valid rows covered. |
+| Correctness P2, `proposal-bootstrap.ts:409` | Unsupported invoice metadata cannot conceal a changed effective amount or currency. Preview and apply compare retained valuation and share the raw projection. Partial snapshots cannot borrow old invoice fields; a hold-only refresh preserves an omitted pair. Coherent raw-only metadata is normalized on first import so the repeat stays stable. | `79b6460ef764c0050cec6b1824a86bca6290ef22485ba30a158b506059002b78`, linked projection `0ab12199d58db1c11ab11bfc16723cf66f341d0df06cca487143f8d79c42bcfc`, first/repeat correction `446ed6c5bbdaa70c87de0ba889b7e1a8e3e5ff8ca1c000cea576cd243e03d3e8`: actual SQLite preview/apply and full-row repeat regressions, 87 bootstrap tests plus related storage controls; expense/receipt links, partial fields, safe refresh and true conflicts covered. |
+| Consistency P2, `payment-purpose.ts:47`, caller `replay-bank-proposals.ts` | The actual replay parser retains group timezone so feedback around UTC midnight has the same eligibility as runtime. An omitted timezone remains UTC. | `99deecaff109cafe3a873a07eb0c19dfa4040df9790bff6299654d1bf7a5870d`: two actual-CLI failures reproduced, 13 tests / 98 assertions passing; Los Angeles, Tokyo and omitted-UTC current and chronological payloads compared with runtime. |
+
+The raw projection extraction preserves the existing unlinked repository behavior and identical-snapshot fast path. The retained input carries prior coherent metadata before apply; an additional real SQLite control with raw-only prior invoice evidence and null original columns preserved its valuation and link. The final target confirmation performed a fresh merged replay, preserved all originals and the ledger, and changed zero bank rows on repeat. Complete source/data bindings and limitations are in the validation document. Lane counts overlap and must not be added.
