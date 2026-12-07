@@ -71,3 +71,10 @@ The raw projection extraction preserves the existing unlinked repository behavio
 ## Native run dbf854b4b9469468 — one remaining ownership boundary
 
 All three native calls were usable, without failures or degradation. Sol-correctness reported one P2 at `sync.ts:770`: an unattempted, unpinned pending expense suppressed a distinct valid Sheet row after an unrelated parse error. The other eight entries were explicit CLEAR checks. The fix limits ambiguity to persisted Sheet pins while retaining pending deletion protection. RED: one of two direct SQLite cases failed. GREEN: 70 delivery + 31 adjacent sync tests, 832 assertions, with unchanged bank rows/links and stable repeated import. Full code gates passed 7,113 tests and target confirmation passed on tree `cd933e69719417f212e7a52829f715546ab86537`. Status: addressed, awaiting fresh source-bound native verification. Ordinary checkpoint `daacda89030e65fe349f50518c0c4931542437bd` and failed run dbf854 are not release approval.
+
+
+## Native run e62ae6d47bb07149 — unresolved native copy
+
+The normal run completed three usable calls with no failures or degradation and one correctness P2 at `sync.ts:770`. A fresh unpinned pending expense and a full native-identical Sheet copy with EUR drift must not become two expenses while another row is malformed. Patch `e9d27afbc5f899eb8ee714bf8687f6e464567de060d2e47b8eae2d9be88c95a6` places this row in the existing ambiguity graph before its early return. An independently reproduced alternate-owner deletion case is covered: the graph retains that ordinary owner while the protected unattempted owner cannot spread ambiguity by a short key.
+
+Direct evidence: three copy/order regressions plus the alternate-owner counterexample reproduced failures before correction; 105 focused/neighbor tests and 987 assertions pass. Distinct-comment import, repeat stability, corrected reads, no redundant append and original bank links remain covered. The combined suite passes 7,117 tests / 281 files. Status: addressed, awaiting fresh source-bound native verification. The failed e62 run and its ordinary checkpoint are not counted as approval.

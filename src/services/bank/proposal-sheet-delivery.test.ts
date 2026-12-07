@@ -279,6 +279,117 @@ test.each([
   expect(logger.warn).not.toHaveBeenCalled();
 });
 
+test.each([
+  'copy-only',
+  'copy-first',
+  'copy-last',
+])('a fresh native-identical copy with EUR drift is held without blocking an independent row, %s', async (order) => {
+  const { groupId, id, expense } = seed('pending');
+  const bankBefore = db.query('SELECT * FROM bank_transactions').all();
+  const copied = { ...sheetRow(expense), eurAmount: 19 };
+  const other = { ...sheetRow(expense), comment: 'A distinct manual expense' };
+  const separate = order === 'copy-only' ? [] : [other];
+  const rows = order === 'copy-last' ? [...separate, copied] : [copied, ...separate];
+  rowsBySheet.set('CURRENT', rows);
+  errorsBySheet.set('CURRENT', [
+    { row: 4, date: '2026-12-01', category: 'Travel', currencies: ['USD', 'EUR'] },
+  ]);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const held = await syncExpenses(groupId);
+    expect(held.added.map((row) => row.comment)).toEqual(
+      attempt === 0 ? separate.map((row) => row.comment) : [],
+    );
+    expect(held.unchanged).toBe(attempt === 0 ? 0 : separate.length);
+    expect(held.skipped).toEqual([
+      {
+        date: expense.date,
+        category: expense.category,
+        comment: expense.comment,
+        amount: expense.amount,
+        currency: expense.currency,
+        reason: 'ambiguous_bank_identity',
+      },
+    ]);
+    expect(held.updated).toEqual([]);
+    expect(held.deleted).toEqual([]);
+    expect(held.retainedBank).toEqual([expense]);
+    expect(service.expenses.findByGroupId(groupId, 100)).toHaveLength(1 + separate.length);
+    expect(service.expenses.findById(expense.id)).toEqual(expense);
+    expect(bankLink()).toBe(expense.id);
+    expect(delivery(id)).toEqual({
+      expense_id: expense.id,
+      sheet_state: 'pending',
+      sheet_spreadsheet_id: null,
+    });
+  }
+
+  const expensesBeforeCorrection = service.expenses.findByGroupId(groupId, 100);
+  errorsBySheet.set('CURRENT', []);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const resolved = await syncExpenses(groupId);
+    expect(resolved.unchanged).toBe(1 + separate.length);
+    expect(resolved.added).toEqual([]);
+    expect(resolved.updated).toEqual([]);
+    expect(resolved.deleted).toEqual([]);
+    expect(resolved.skipped).toEqual([]);
+    expect(resolved.retainedBank).toEqual([]);
+    expect(resolved.errors).toEqual([]);
+    expect(service.expenses.findByGroupId(groupId, 100)).toEqual(expensesBeforeCorrection);
+  }
+  await flushBankProposalSheetDelivery(groupId);
+  expect(delivery(id)).toEqual({
+    expense_id: expense.id,
+    sheet_state: 'synced',
+    sheet_spreadsheet_id: 'CURRENT',
+  });
+  expect(push).not.toHaveBeenCalled();
+  expect(service.expenses.findById(expense.id)).toEqual(expense);
+  expect(bankLink()).toBe(expense.id);
+  expect(db.query('SELECT * FROM bank_transactions').all()).toEqual(bankBefore);
+  expect(logger.error).not.toHaveBeenCalled();
+  expect(logger.warn).not.toHaveBeenCalled();
+});
+
+test('an unresolved pending copy retains an ordinary alternative owner through repeated malformed reads', async () => {
+  const { groupId, id, expense } = seed('pending');
+  const other = service.expenses.create({
+    ...expense,
+    comment: 'An ordinary expense with a possibly edited comment',
+    eur_amount: 19,
+  });
+  const bankBefore = db.query('SELECT * FROM bank_transactions').all();
+  rowsBySheet.set('CURRENT', [{ ...sheetRow(expense), eurAmount: 19 }]);
+  errorsBySheet.set('CURRENT', [
+    { row: 4, date: '2026-12-01', category: 'Travel', currencies: ['USD', 'EUR'] },
+  ]);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await syncExpenses(groupId);
+    expect(result.deleted).toEqual([]);
+    expect(result.updated).toEqual([]);
+    expect(result.added).toEqual([]);
+    expect(result.unchanged).toBe(0);
+    expect(result.skipped).toMatchObject([
+      { comment: expense.comment, reason: 'ambiguous_bank_identity' },
+    ]);
+    expect(result.retainedBank).toEqual([expense]);
+    expect(service.expenses.findById(expense.id)).toEqual(expense);
+    expect(service.expenses.findById(other.id)).toEqual(other);
+    expect(service.expenses.findByGroupId(groupId, 100)).toHaveLength(2);
+    expect(bankLink()).toBe(expense.id);
+    expect(delivery(id)).toEqual({
+      expense_id: expense.id,
+      sheet_state: 'pending',
+      sheet_spreadsheet_id: null,
+    });
+  }
+  expect(db.query('SELECT * FROM bank_transactions').all()).toEqual(bankBefore);
+  expect(push).not.toHaveBeenCalled();
+  expect(logger.error).not.toHaveBeenCalled();
+  expect(logger.warn).not.toHaveBeenCalled();
+});
+
 test('native row identity preserves a proposal expense id when its EUR formula drifts', async () => {
   const { groupId, expense } = seed('synced');
   rowsBySheet.set('CURRENT', [{ ...sheetRow(expense), eurAmount: 17.21 }]);

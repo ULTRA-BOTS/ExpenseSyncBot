@@ -460,6 +460,7 @@ class BankRowAmbiguities {
   }
 
   find(unmatchedRows: UnmatchedSheetRow[]): Set<UnmatchedSheetRow> {
+    this.holdUnattemptedCopies(unmatchedRows);
     if (
       !this.candidates.bank.size &&
       !this.candidates.attempted.size &&
@@ -470,6 +471,21 @@ class BankRowAmbiguities {
     for (const rows of rowsByOwner.values()) this.holdContestedOwner(rows);
     this.propagate(unmatchedRows);
     return this.rows;
+  }
+
+  /** Preserve every eligible alternative owner of an unresolved native-identical bank copy. */
+  private holdUnattemptedCopies(unmatchedRows: UnmatchedSheetRow[]): void {
+    for (const unmatched of unmatchedRows) {
+      const owners = this.run.dbPool.get(unmatched.parsed.key) ?? [];
+      const unresolved = owners.some(
+        (owner) =>
+          this.run.proposalIds.has(owner.id) &&
+          this.run.protectedIds.has(owner.id) &&
+          !this.run.attemptedIds.has(owner.id) &&
+          owner.comment === unmatched.row.comment,
+      );
+      if (unresolved) this.hold(unmatched);
+    }
   }
 
   private alternativesFor(unmatched: UnmatchedSheetRow): Expense[] {
