@@ -765,9 +765,9 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
     errors.length === 0,
   );
 
-  // Strong exact matches already reserved their rows. Any remaining bank owner may be an unparsed row.
-  // Hold its non-exact alternatives before another row can consume its identity or financial fields.
-  if (errors.length > 0) for (const id of proposalIds) ambiguousIds.add(id);
+  // Strong exact matches already reserved their rows. A pinned bank owner may be an unparsed row.
+  // Hold its alternatives; an unattempted local expense cannot own a row and stays deletion-protected.
+  if (errors.length > 0) for (const id of proposalPins.keys()) ambiguousIds.add(id);
   const deletionProtectedIds = new Set([...protectedIds, ...ambiguousIds]);
   applyUnmatchedRows(
     {

@@ -1,6 +1,6 @@
 # Issue 348 — subscription and month-end validation
 
-Source-freeze record (2026-12-07): **all known closing native findings are corrected. The final code passed 7,112 isolated tests and required offline gates; the final actual production-copy confirmation passed preservation, idempotence and evidence-assisted recognition.** Fresh source-bound native review, CI, exact-head Stage QA and the separate production cutover are release gates. No live enablement occurred during validation. This document contains aggregate findings only; private financial evidence stays outside the repository.
+Source-freeze record (2026-12-07): **all known closing native findings are corrected. The final code passed 7,113 isolated tests and required offline gates; the final actual production-copy confirmation passed preservation, idempotence and evidence-assisted recognition.** Fresh source-bound native review, CI, exact-head Stage QA and the separate production cutover are release gates. No live enablement occurred during validation. This document contains aggregate findings only; private financial evidence stays outside the repository.
 
 ## What was checked
 
@@ -363,3 +363,12 @@ All 426 original bank rows, 85 existing expense links, 126 stored-date differenc
 The relevant merged-input digest differed from the earlier shadow, so the runner correctly declined reuse and performed a **new actual merged replay**. Bank-only recognition was **14 / 17**, while nine verified prior records produced **17 / 17**. Ordinary false proposals remained **0 / 42**, usage proposals **0 / 5**, unresolved proposals **4**, and qualified label coverage **101 / 101**. Monthly output remained **9 review cards, zero actionable cards and zero leaked matched sources**. The confirmed manual top-up evidence kept its original observation timestamp.
 
 These are source-freeze observations on the labelled cohort, not a guarantee for unseen merchants or a reconstruction of live bank-arrival timing. A fresh normal native result bound to the final staged content, normal CI and exact-head Stage QA remain separate release gates. Production bootstrap and notification enablement require their own target-local receipts after deployment.
+
+
+## 2026-12-07 — final pending-ownership correction
+
+Native run `dbf854b4b9469468` completed 3/3 usable calls, with no failures or degradation. Its sole P2 concerned a fresh pending proposal without a Sheet pin: an unrelated parse error suppressed a distinct valid row. Parse-error ambiguity now uses persisted Sheet pins; pending local expenses keep deletion protection. The real SQLite regression checks the initial separate import, repeat stability, original expense/link/bank preservation and untouched pending state. The 101 focused/adjacent tests passed (832 assertions).
+
+Final code tree `cd933e69719417f212e7a52829f715546ab86537` passed **7,113 tests / 281 files**, TypeScript, project Biome, actual staged Rig and gitleaks. Knip exactly matches the 15-issue baseline. Rig has zero errors/incomplete gating analyses, two inherited long-file warnings and a timed-out non-gating codehygiene advisory. Receipt: `/tmp/finbot-348-final-gates-20261207-nue872l7/receipt.json`.
+
+The existing target confirmation performed a new actual full replay on this exact source: **14/17 bank-only; 17/17 with nine verified priors; 0/42 ordinary; 0/5 usage; four unresolved**. Monthly results remain 9 review/0 actionable/0 matched leaks. All 426 original rows, 85 links, 126 stored date differences and the ledger were preserved; the copy added 937 sources, repeated with zero new/changed rows, and kept 460 transfers quiet. Live changes were zero and the copy was removed. Report `/tmp/finbot-348-confirm-tTdnBV/report.json` has SHA-256 `08af79384ed706c47e28e50eced14de1f447ecbc8663f66776bc9adbbc39c287`; full source-input SHA is `a817a7a3b7ad4ce87c3a6f00a1004ce94af7022a4a68df92a15bb2a23b49c1b3`. Previous receipts remain unchanged. `rolloutGate` remains `not_evaluated`; fresh native review and normal release gates are still required.

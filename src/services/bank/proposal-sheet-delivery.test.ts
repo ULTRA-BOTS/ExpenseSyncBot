@@ -238,14 +238,45 @@ test('one exact sheet row cannot reconcile two identical committed expenses', as
   expect(push).not.toHaveBeenCalled();
 });
 
-test('an unrelated partial sheet row is imported separately from a fresh bank expense with no attempted delivery', async () => {
-  const { groupId, expense } = seed('pending');
+test.each([
+  false,
+  true,
+])('an unrelated partial sheet row is imported separately from a fresh bank expense with no attempted delivery, malformed=%s', async (malformed) => {
+  const { groupId, id, expense } = seed('pending');
+  const bankBefore = db.query('SELECT * FROM bank_transactions').all();
   rowsBySheet.set('CURRENT', [{ ...sheetRow(expense), comment: 'A different expense' }]);
-  await syncExpenses(groupId);
-  expect(service.expenses.findById(expense.id)?.comment).toBe(expense.comment);
+  if (malformed) {
+    errorsBySheet.set('CURRENT', [
+      { row: 3, date: '2026-12-01', category: 'Travel', currencies: ['USD', 'EUR'] },
+    ]);
+  }
+
+  const first = await syncExpenses(groupId);
+  expect(first.added).toMatchObject([{ comment: 'A different expense' }]);
+  expect(first.updated).toEqual([]);
+  expect(first.deleted).toEqual([]);
+  expect(first.skipped).toEqual([]);
+  expect(first.retainedBank).toEqual([expense]);
+
+  const repeated = await syncExpenses(groupId);
+  expect(repeated.unchanged).toBe(1);
+  expect(repeated.added).toEqual([]);
+  expect(repeated.updated).toEqual([]);
+  expect(repeated.deleted).toEqual([]);
+  expect(repeated.skipped).toEqual([]);
+  expect(repeated.retainedBank).toEqual([expense]);
+  expect(service.expenses.findById(expense.id)).toEqual(expense);
   expect(bankLink()).toBe(expense.id);
   expect(service.expenses.findByGroupId(groupId, 100)).toHaveLength(2);
   expect(protectedBankProposalExpenseIds(groupId)).toEqual(new Set([expense.id]));
+  expect(delivery(id)).toEqual({
+    expense_id: expense.id,
+    sheet_state: 'pending',
+    sheet_spreadsheet_id: null,
+  });
+  expect(db.query('SELECT * FROM bank_transactions').all()).toEqual(bankBefore);
+  expect(logger.error).not.toHaveBeenCalled();
+  expect(logger.warn).not.toHaveBeenCalled();
 });
 
 test('native row identity preserves a proposal expense id when its EUR formula drifts', async () => {
