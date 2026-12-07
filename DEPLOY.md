@@ -142,132 +142,16 @@ Check: `systemctl list-timers 'esb-*'`.
 LAN address 192.168.0.42. Nothing depends on it: cloudflared and the GitHub runners dial out; SSH uses
 Tailscale (`bananapi-m4`).
 
-### 6. Storage: SD card only (the WD500 sections below are odroid history)
+### 6. Storage
 
-The Banana has no HDD: code, `data/` (with `data/backups/`) and `logs/` all live on its microSD card,
-with no bind mounts and no disk-recover chain. Copy `data/backups/` off the box if the card becomes suspect.
+On `bananapi-m4`, ExpenseSyncBot's code, `data/` (including `data/backups/`) and
+`logs/` live on the microSD card, without the old Odroid bind mounts. Copy database
+backups off the host so a failed card does not take out both the database and its backups.
 
-Everything from here to the end of this section describes the **odroid** (`odroidn2`) as it ran
-production until 2026-11-20. It is kept as history and for a rollback (the move disables `odroid-disk-recover`
-and `pm2-www-data` there; the rollback restores them); none of it applies to the Banana.
-
-#### Odroid: WD500 HDD, not the SD card
-
-The SD card is the suspected cause of a hang (no logs survived it), so the bot's directories live on the WD500 HDD (`/mnt/wd500`, ext4,
-UUID `83c5bd3c-2cfa-494e-b0a5-17d3c92d0925`) and are bind-mounted back to their usual paths:
-
-| Path | HDD source |
-|---|---|
-| `/var/www/ExpenseSyncBot` (code, `data/`, `logs/`) | `/mnt/wd500/odroid-rt/www/ExpenseSyncBot` |
-| `/var/www/ExpenseSyncBot-stage` | `/mnt/wd500/odroid-rt/www/ExpenseSyncBot-stage` |
-| `/var/www/actions-runner` (runner + `_work`) | `/mnt/wd500/odroid-rt/www/actions-runner` |
-
-- fstab block `# >>> expensesyncbot-www` (`bind,nofail,x-systemd.requires-mounts-for=/mnt/wd500`),
-  next to the host's own `# >>> wd500-runtime` block (docker, containerd, `/home/ultra`).
-- `pm2-www-data.service`, the runner service and `caddy.service` have `RequiresMountsFor=` drop-ins
-  (`/etc/systemd/system/<unit>.d/10-wd500.conf`): without the HDD they don't start, rather than
-  starting on empty SD directories (caddy: `/etc/caddy/Caddyfile` is a symlink to the repo
-  `Caddyfile` on the HDD, so without the drop-in it fails at once and is never retried).
-- Move script: `/usr/local/sbin/expensesyncbot-move-to-wd500` (final rsync + bind mount, ~16 s downtime;
-  it renames the SD originals to `*.sd-old`, which were then deleted — see below).
-
-Check: `findmnt /var/www/ExpenseSyncBot` must show `<wd500 device>[/odroid-rt/www/ExpenseSyncBot]` (the `sdX` letter can change across boots).
-
-**Booted without the HDD** (everything on it stays down by design): reconnect the disk, then
-
-```bash
-systemctl start odroid-disk-recover   # starts whatever the boot left down, see below
-```
-
-**No SD fallback.** The pre-move SD copies (`/var/www/*.sd-old`) were deleted on 2026-10-10 after
-verifying the HDD held everything. The WD500 is the only live copy of the code, `data/` and `logs/`.
-The daily DB backups in `data/backups/` sit on the same HDD, so they cover a broken database, not a
-dead disk: copy `data/backups/` off the box if the HDD itself becomes suspect. Code can always be
-redeployed from GitHub.
-
-#### Odroid: USB disks at boot: event-driven chain
-
-Rule: a disk problem never blocks or fails boot, and nothing that depends on a disk fails for
-good — it waits for the disk, and everything else boots without it.
-
-**Root cause of the 2026-10-16 incident** (prod down ~85 min): the fstab had
-`x-systemd.device-timeout=15s` (storage) / `30s` (wd500). The 3 TB Toshiba behind `/mnt/storage`
-sits on a JMicron JMS578 UAS bridge whose first READ(16) hangs ~30 s on every boot
-(`uas_eh_abort_handler` … `uas_eh_device_reset_handler success` in `dmesg`), and the WD500's
-`/dev/disk/by-uuid` device only reached systemd after that hang cleared. That boot systemd started
-at 4.3 s, timed out the device jobs at 20.7 s / 35.7 s, both disks appeared at 38.5 s — but the
-mounts, binds, containerd, docker, ha-compose, pm2-www-data, the ExpenseSyncBot runner, caddy
-(`finbot*.mextner.com` answered 502) and the swapfile had already `dependency-failed`, and systemd
-never retries those. The `*/2` healthcheck lives under the `/var/www/ExpenseSyncBot` bind, so it
-could not alert either.
-
-**The chain (live on odroid):** disk-dependent units are pulled in by the disk's arrival instead of
-by `multi-user.target`, so there is no boot-time deadline to miss:
-
-- `/mnt/wd500` (fstab `noatime,x-systemd.device-timeout=300s,x-systemd.wanted-by=<WD500 .device>`):
-  the device appearing starts the mount, whenever that is.
-- The six binds (`/var/lib/containerd`, `/var/lib/docker`, `/home/ultra`, `/var/www/ExpenseSyncBot`,
-  `/var/www/ExpenseSyncBot-stage`, `/var/www/actions-runner`): `x-systemd.wanted-by=mnt-wd500.mount`
-  plus `x-systemd.requires-mounts-for=/mnt/wd500`.
-- Services hang off their bind via `/etc/systemd/system/<bind>.mount.wants/` symlinks and are
-  **disabled in `multi-user.target`**: `var-www-ExpenseSyncBot.mount` → caddy, pm2-www-data;
-  `var-www-actions\x2drunner.mount` → the ExpenseSyncBot runner; `var-lib-containerd.mount` →
-  containerd; `var-lib-docker.mount` → docker; `home-ultra.mount` → ha-compose.
-- `/mnt/storage` is `nofail,x-systemd.automount`; its swapfile is `noauto` and wanted by the storage
-  `.device` (`dev-disk-by\x2duuid-8da3f69e….device.wants/`).
-
-**Safety net:** `odroid-disk-recover.service` (enabled, `WantedBy=multi-user.target`, `Type=exec` so
-boot doesn't wait for it) runs `/usr/local/sbin/odroid-disk-recover` once per boot. Sources:
-[`scripts/odroid-disk-recover.sh`](scripts/odroid-disk-recover.sh) and
-[`scripts/odroid-disk-recover.service`](scripts/odroid-disk-recover.service).
-
-- Waits up to 15 min for each disk's `/dev/disk/by-uuid/<uuid>`, lets the boot transaction finish
-  (`systemctl is-system-running --wait`, up to 10 min of its own — a slow boot does not eat
-  into the disk wait), then checks every unit of the chain; one the chain
-  missed (not active) is `systemctl start`ed (one still starting: it waits for that job's outcome).
-  On a normal boot the chain did everything and the run logs `… nothing to do`
-  (`journalctl -u odroid-disk-recover -b`).
-- A unit it had to start: logged as a warning plus a Telegram note to the admin.
-- A disk missing after 15 min or a unit that won't start: logged at err (`journalctl -p err`), sent
-  to the admin over Telegram, and the unit ends `failed` (`systemctl --failed`). An alert that
-  isn't confirmed by Telegram (`"ok": true`; 3 tries, 30 s apart) is logged at err and fails the
-  unit as well.
-- The Telegram credentials come from `/opt/hypercal/.env` (`BOT_TOKEN`, `BOT_ADMIN_ID`; same admin
-  chat as this bot's `BOT_ADMIN_CHAT_ID`): it sits on the SD card, so the alert still works when
-  the WD500 — and with it this bot's `.env` and healthcheck — is missing.
-
-Verify (safe on the live box):
-
-```bash
-systemctl list-dependencies mnt-wd500.mount           # 6 binds, each with its services below
-systemctl list-dependencies 'var-www-ExpenseSyncBot.mount'   # caddy, pm2-www-data
-systemctl --failed                                    # expect nothing
-```
-Drills:
-
-```bash
-odroid-disk-recover --dry-run        # what it would start/send right now; starts nothing
-odroid-disk-recover --test-alert     # one test message through the Telegram path
-# a disk that never appears, without waiting 15 min (err line + the alert it would send):
-systemd-run --wait --unit=odroid-disk-recover-drill -E WD500_UUID=00000000-dead-beef-0000-000000000000 \
-  -E WAIT_SEC=20 /usr/local/sbin/odroid-disk-recover --dry-run
-journalctl -u odroid-disk-recover-drill -p err; systemctl reset-failed odroid-disk-recover-drill
-```
-
-Install or update (as root on odroid, from a checkout):
-
-```bash
-install -m 755 scripts/odroid-disk-recover.sh /usr/local/sbin/odroid-disk-recover
-install -m 644 scripts/odroid-disk-recover.service /etc/systemd/system/
-systemd-analyze verify /etc/systemd/system/odroid-disk-recover.service
-systemctl daemon-reload && systemctl enable odroid-disk-recover
-```
-
-A disk that appears more than 15 min after boot is still picked up by the chain (the device starts
-its units); the guard has already alerted by then.
-
-Open follow-ups: an owner-approved reboot test of the chain; optionally the usb-storage quirk
-`152d:0578:u` (disable UAS on the JMS578) to drop the 30 s first-read hang.
+Odroid's disk recovery is maintained with the home infrastructure in
+[ha-configs-rs-bg-spomenik](https://github.com/alex-mextner/ha-configs-rs-bg-spomenik/blob/main/docs/odroid-disk-recovery.md).
+That repository owns the host script, systemd unit, tests and installation instructions.
+ExpenseSyncBot does not install or manage the Odroid recovery chain.
 
 ---
 
@@ -566,13 +450,13 @@ the hostnames `finbot.mextner.com`, `finbot-app.mextner.com`, `finbot-stage.mext
    `pm2 stop expensesyncbot bank-sync expensesyncbot-stage && pm2 delete expensesyncbot bank-sync expensesyncbot-stage && pm2 save --force`
    (a plain `pm2 save` skips saving when no app is left and keeps the old dump), then check
    `jq length /var/www/.pm2/dump.pm2` prints `0`. The files stay.
-2. Fence the odroid, so a reboot there cannot bring production back while the Banana runs it
-   (`odroid-disk-recover` starts `pm2-www-data` and the runner unit whether enabled or not): stop and disable both
-   ESB runner units (`odroid`, `odroid-esb-qa`; the latter carries the label `stage-qa` and would take Stage QA
-   jobs), `systemctl disable --now odroid-disk-recover pm2-www-data`, and remove the `www-data` crontab
-   (`crontab -r -u www-data`; the timers on the Banana replace it, two healthchecks would alert twice).
-   Done on 2026-11-20, plus a local edit of the odroid's installed `/usr/local/sbin/odroid-disk-recover` that drops
-   caddy, `pm2-www-data` and the ESB runner from `WD500_UNITS` (the repo copy in `scripts/` still lists them).
+2. Fence the odroid, so a reboot there cannot bring production back while the Banana runs it:
+   stop and disable both ESB runner units (`odroid`, `odroid-esb-qa`; the latter carries the label
+   `stage-qa` and would take Stage QA jobs), run `systemctl disable --now pm2-www-data`, and remove
+   the `www-data` crontab (`crontab -r -u www-data`; the timers on the Banana replace it).
+   Done on 2026-11-20. The Odroid host recovery configuration also stopped starting Caddy,
+   PM2 and the ESB runner; its current source belongs to the
+   [home infrastructure](https://github.com/alex-mextner/ha-configs-rs-bg-spomenik/blob/main/docs/odroid-disk-recovery.md).
 3. Copy to the Banana, with the apps stopped so the SQLite database and its `-wal`/`-shm` files are consistent:
    `data/`, `logs/`, `.env`, `.env.stage` of `/var/www/ExpenseSyncBot`, and `/var/www/ExpenseSyncBot-stage`.
    Do not copy a PR worktree under `.claude/worktrees/`: its `.git` file points into the odroid clone's `.git`.
@@ -588,15 +472,11 @@ the hostnames `finbot.mextner.com`, `finbot-app.mextner.com`, `finbot-stage.mext
    `esb-stage-browser_ed25519` once `bananapi-esb-qa` has passed a stage run. The runner watchdog's cached state
    is keyed by the runner name, so `bananapi-esb` starts clean.
 
-**Rollback.** Fence the Banana first, the reverse of steps 1–2: as `www-data` `pm2 delete expensesyncbot
-bank-sync expensesyncbot-stage && pm2 save --force` (check `jq length /var/www/.pm2/dump.pm2` prints `0`), then
-`systemctl disable --now pm2-www-data`, the `esb-*` timers and both runner units there. Re-add the four public
-hostnames to the tunnel `odroid-home` (`http://localhost:80`, Host header preserved) in the Cloudflare dashboard,
-which also points their CNAMEs back at it. Copy anything the Banana wrote (database, logs) back to the odroid,
-whose files stay untouched; restore its boot chain (the `pm2-www-data.service` symlink in
-`var-www-ExpenseSyncBot.mount.wants/`, `systemctl enable --now odroid-disk-recover`, the `www-data` crontab with
-the timers' commands and times) and run `pm2 start ecosystem.config.cjs` (plus the stage slot) and `pm2 save` there
-at the commit the Banana last ran. Deploys from the odroid need its runner re-registered and a revert of this change.
+**Rollback.** The former Odroid bot deployment is retired. Roll back an application
+change on the Banana through the normal reviewed CI deployment. Do not restore the old
+Odroid bot startup chain or install host recovery from an old ExpenseSyncBot checkout.
+Moving production to another host requires a current infrastructure and data migration
+plan; the historical Odroid procedure is no longer a supported rollback path.
 
 ---
 
