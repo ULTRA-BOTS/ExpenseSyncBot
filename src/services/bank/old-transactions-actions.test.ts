@@ -13,6 +13,15 @@ const mockBankTransactions = {
   findPendingByConnectionId: () => [] as BankTransaction[],
   updateStatus: (_id: number, _gid: number, _s: string) => {},
   setTelegramMessageId: (_id: number, _mid: number) => {},
+  claimAutomaticCards: (_connectionId: number, candidates: readonly BankTransaction[]) => [
+    ...candidates,
+  ],
+  finishAutomaticCards: (
+    _connectionId: number,
+    _ids: readonly number[],
+    _messageId: number | null,
+    _summary: boolean,
+  ) => {},
 };
 
 // Other test files poison ../../database via mock.module — must mock here too.

@@ -232,7 +232,7 @@ describe('/sync report text', () => {
 
     expect(lastText()).toBe(
       '✅ Синхронизация завершена!\n\n' +
-        '💾 Всего в БД: 3\n' +
+        '💾 Сверено записей: 3\n' +
         '✓ Без изменений: 1\n' +
         '\n➕ Добавлено: 1\n  2026-05-13 10 EUR Новая fresh\n' +
         '\n🗑 Удалено: 1\n  2026-05-12 10 EUR Еда gone\n' +
@@ -249,7 +249,7 @@ describe('/sync report text', () => {
     await handleSyncCommand(ctx, { id: groupId } as unknown as GoogleConnectedGroup);
 
     expect(lastText()).toBe(
-      '✅ Синхронизация завершена!\n\n💾 Всего в БД: 1\n✓ Без изменений: 0\n' +
+      '✅ Синхронизация завершена!\n\n💾 Сверено записей: 1\n✓ Без изменений: 0\n' +
         '\n➕ Добавлено: 1\n  2026-05-10 10 EUR Еда',
     );
   });

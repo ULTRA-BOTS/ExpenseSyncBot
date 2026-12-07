@@ -289,6 +289,8 @@ const bankAccountsUpsertMock = mock(
   },
 );
 
+mock.module('./proposal-service', () => ({ processBankProposals: async () => undefined }));
+
 mock.module('../../database', () => ({
   database: {
     bankConnections: {
@@ -318,6 +320,7 @@ mock.module('../../database', () => ({
       findByConnectionId: (id: number) => store.accounts.filter((a) => a.connection_id === id),
     },
     bankTransactions: {
+      storeEvidence: bankTxInsertIgnoreMock,
       insertIgnore: bankTxInsertIgnoreMock,
       storeOwnTransfer: (data: Omit<CreateBankTransactionData, 'status'>) => {
         const old = store.transactions.find(
@@ -335,6 +338,35 @@ mock.module('../../database', () => ({
           });
         } else if (old.status === 'pending') {
           Object.assign(old, data, { status: 'skipped', telegram_message_id: null });
+        }
+      },
+      claimAutomaticCards: (connectionId: number, candidates: readonly BankTransaction[]) => {
+        const ids = new Set(candidates.map((tx) => tx.id));
+        const claimed = store.transactions.filter(
+          (tx) =>
+            tx.connection_id === connectionId &&
+            ids.has(tx.id) &&
+            (tx.card_delivery_state ?? 'pending') === 'pending',
+        );
+        for (const tx of claimed) tx.card_delivery_state = 'sending';
+        return claimed;
+      },
+      finishAutomaticCards: (
+        connectionId: number,
+        ids: readonly number[],
+        messageId: number | null,
+        summary: boolean,
+      ) => {
+        for (const tx of store.transactions) {
+          if (
+            tx.connection_id !== connectionId ||
+            !ids.includes(tx.id) ||
+            tx.card_delivery_state !== 'sending'
+          )
+            continue;
+          tx.card_delivery_state = messageId === null ? 'unknown' : 'sent';
+          if (summary) tx.card_summary_message_id = messageId;
+          else if (messageId !== null) tx.telegram_message_id = messageId;
         }
       },
       setPrefill: bankTxSetPrefillMock,
@@ -506,10 +538,11 @@ describe('runSyncCycle — happy path', () => {
     const cardOpts = cardCall?.[1] as { reply_markup?: unknown } | undefined;
     expect(cardOpts?.reply_markup).toBeDefined();
 
-    // setTelegramMessageId called with returned message_id
-    expect(bankTxSetMessageIdMock).toHaveBeenCalled();
-    const [, msgId] = bankTxSetMessageIdMock.mock.calls[0] ?? [];
-    expect(msgId).toBe(42);
+    // The automatic claim records the returned individual message atomically.
+    expect(store.transactions[0]).toMatchObject({
+      telegram_message_id: 42,
+      card_delivery_state: 'sent',
+    });
 
     // consecutive_failures reset to 0 on success
     const updateCall = bankConnectionsUpdateMock.mock.calls.find(
@@ -907,7 +940,7 @@ describe('runSyncCycle — deduplication via insertIgnore', () => {
     const conn = seedConnection();
 
     const today = todayStr();
-    // Pre-seed a tx with the same external_id as the one the plugin will return.
+    // Pre-seed an already delivered tx with the same external_id as the plugin returns.
     store.transactions.push(
       makeBankTransaction({
         id: 999,
@@ -915,6 +948,8 @@ describe('runSyncCycle — deduplication via insertIgnore', () => {
         external_id: 'tx-dup',
         date: today,
         status: 'pending',
+        telegram_message_id: 42,
+        card_delivery_state: 'sent',
       }),
     );
 
@@ -1013,9 +1048,8 @@ describe('runSyncCycle — old-tx filtering', () => {
     expect(store.transactions.length).toBe(1);
     expect(store.transactions[0]?.status).toBe('skipped_reversal');
 
-    // Prefill is only invoked for pending (debit) tx — expect empty txs array
-    const call = prefillMock.mock.calls[0];
-    expect(call?.[0]).toEqual([]);
+    // Incoming transfers never enter expense prefill.
+    expect(prefillMock).not.toHaveBeenCalled();
   });
 });
 
@@ -1141,7 +1175,7 @@ describe('runSyncCycle — bank_cards_enabled toggle', () => {
     });
   }
 
-  it('cards disabled: upserts accounts without storing or confirming purchases', async () => {
+  it('cards disabled: retains purchases while avoiding prefill and confirmation messages', async () => {
     const conn = seedConnection({}, { bank_cards_enabled: 0 });
 
     const today = todayStr();
@@ -1176,9 +1210,9 @@ describe('runSyncCycle — bank_cards_enabled toggle', () => {
       balance: 100,
     });
 
-    // With cards off, purchases do not enter transaction storage.
-    expect(bankTxInsertIgnoreMock).not.toHaveBeenCalled();
-    expect(store.transactions.length).toBe(0);
+    // Card visibility does not erase the history used for reconciliation and subscriptions.
+    expect(bankTxInsertIgnoreMock).toHaveBeenCalledTimes(2);
+    expect(store.transactions.length).toBe(2);
 
     // No AI prefill, no confirmation card, no old-tx summary.
     expect(prefillMock).not.toHaveBeenCalled();
@@ -1186,12 +1220,61 @@ describe('runSyncCycle — bank_cards_enabled toggle', () => {
     expect(findOldTxSummaryCard()).toBeUndefined();
 
     const expensesSkippedLog = logMock.info.mock.calls.find(
-      (c) => typeof c[1] === 'string' && c[1].includes('expense transactions skipped'),
+      (c) => typeof c[1] === 'string' && c[1].includes('automatic cards skipped'),
     );
     expect(expensesSkippedLog).toBeTruthy();
 
     // Success path — failures still reset, no error logs.
     expect(logMock.error).not.toHaveBeenCalled();
+  });
+
+  it('enabling cards delivers previously collected unchanged purchases once and keeps summary rows available to show', async () => {
+    const conn = seedConnection({}, { bank_cards_enabled: 0 });
+    scrapeImpl.fn = async () => ({
+      accounts: [],
+      transactions: [
+        { id: 'disabled-today', date: todayStr(), sum: -25, currency: 'EUR', hold: false },
+        { id: 'disabled-old', date: '2020-01-15', sum: -15, currency: 'EUR', hold: false },
+      ],
+    });
+    await triggerManualSync(conn.id);
+    const group = store.groups.get(conn.group_id);
+    if (!group) throw new Error('Expected test group');
+    group.bank_cards_enabled = 1;
+    await triggerManualSync(conn.id);
+    expect(findConfirmationCard()).toBeTruthy();
+    expect(findOldTxSummaryCard()).toBeTruthy();
+    expect(store.transactions.find((tx) => tx.external_id === 'disabled-old')).toMatchObject({
+      telegram_message_id: null,
+      card_delivery_state: 'sent',
+      card_summary_message_id: 42,
+    });
+    const sentCount = sendMessageMock.mock.calls.length;
+    await triggerManualSync(conn.id);
+    expect(sendMessageMock.mock.calls.length).toBe(sentCount);
+    const { sendOldTransactionCards } = await import('./sync-service');
+    expect(await sendOldTransactionCards(conn.id)).toBe(1);
+    expect(
+      store.transactions.find((tx) => tx.external_id === 'disabled-old')?.telegram_message_id,
+    ).toBe(42);
+    expect(logMock.error).not.toHaveBeenCalled();
+  });
+
+  it('an uncertain automatic delivery is retained without blind replay for both a card and an old summary', async () => {
+    const conn = seedConnection({}, { bank_cards_enabled: 1 });
+    scrapeImpl.fn = async () => ({
+      accounts: [],
+      transactions: [
+        { id: 'uncertain-today', date: todayStr(), sum: -25, currency: 'EUR', hold: false },
+        { id: 'uncertain-old', date: '2020-01-15', sum: -15, currency: 'EUR', hold: false },
+      ],
+    });
+    sendMessageMock.mockResolvedValue(null);
+    await triggerManualSync(conn.id);
+    expect(store.transactions.map((tx) => tx.card_delivery_state)).toEqual(['unknown', 'unknown']);
+    const sentCount = sendMessageMock.mock.calls.length;
+    await triggerManualSync(conn.id);
+    expect(sendMessageMock.mock.calls.length).toBe(sentCount);
   });
 
   it('cards enabled: prefill runs, confirmation card and old-tx summary are sent', async () => {
@@ -1277,7 +1360,12 @@ describe('runSyncCycle — own-account transfers', () => {
     await triggerManualSync(conn.id);
     await triggerManualSync(conn.id);
 
-    expect(store.transactions).toHaveLength(1);
+    expect(store.transactions).toHaveLength(2);
+    expect(store.transactions[1]).toMatchObject({
+      external_id: 'purchase',
+      status: 'pending',
+      telegram_message_id: null,
+    });
     expect(store.transactions[0]).toMatchObject({
       connection_id: conn.id,
       external_id: 'out',

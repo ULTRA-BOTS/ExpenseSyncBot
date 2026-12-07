@@ -13,8 +13,10 @@ import {
   test,
 } from 'bun:test';
 import type { TelegramMessage } from '@gramio/types';
+import { BankTransactionsRepository } from '../../database/repositories/bank-transactions.repository';
 import type { BankTransaction, Expense, Group, User } from '../../database/types';
 import * as senderModule from '../../services/bank/telegram-sender';
+import { createTestDb } from '../../test-utils/db';
 import { makeBankTransaction, makeExpense } from '../../test-utils/fixtures';
 import { mockDatabase } from '../../test-utils/mocks/database';
 
@@ -945,4 +947,124 @@ describe('handleBankReceiptCallback', () => {
       expect.stringContaining('Связано с чеком: 2500.00 RSD (Кафе)'),
     );
   });
+});
+
+test('a corrected bank amount refreshes old buttons and requires the current revision', async () => {
+  mockExpenses.create.mockReturnValue({ id: 99 });
+  const tx = makeTx({ amount: 25, evidence_revision: 1 });
+  mockGroups.findByTelegramGroupId.mockReturnValue(group);
+  mockUsers.findByTelegramId.mockReturnValue(user);
+  mockBankTransactions.findById.mockReturnValue(tx);
+  mockTransaction.mockImplementation((fn) => fn());
+
+  const old = makeCallbackCtx({ data: 'bank_confirm:7' });
+  await handleBankConfirmCallback(old as never, 7, 100);
+  await handleBankConfirmCallback(old as never, 7, 100);
+  expect(mockExpenses.create).not.toHaveBeenCalled();
+  expect(mockBankTransactions.setEditInProgress).not.toHaveBeenCalled();
+  const refresh = (senderModule.editMessageText as ReturnType<typeof mock>).mock.calls[0];
+  expect(refresh?.[1]).toContain('25');
+  expect(JSON.stringify(refresh?.[2])).toContain('bank_confirm:7:v1');
+
+  const fresh = makeCallbackCtx({ data: 'bank_confirm:7:v1' });
+  await handleBankConfirmCallback(fresh as never, 7, 100);
+  expect(mockBankTransactions.setAwaitingComment).toHaveBeenCalledWith(7, true);
+  expect(JSON.stringify(mockBankSendMessage.mock.calls.at(-1)?.[1])).toContain(
+    'bank_nocomment:7:v1',
+  );
+
+  const staleFinish = makeCallbackCtx({ data: 'bank_nocomment:7' });
+  await handleBankNoCommentCallback(staleFinish as never, 7, 100);
+  expect(mockExpenses.create).not.toHaveBeenCalled();
+  await handleBankNoCommentCallback(
+    makeCallbackCtx({ data: 'bank_nocomment:7:v1' }) as never,
+    7,
+    100,
+  );
+  expect(mockExpenses.create).toHaveBeenCalledWith(expect.objectContaining({ amount: 25 }));
+});
+
+test('a real bank debit-to-credit correction cannot be recorded through either old or refreshed buttons', async () => {
+  const db = createTestDb();
+  try {
+    db.exec(`INSERT INTO groups(id,telegram_group_id) VALUES(1,100);
+      INSERT INTO bank_connections(id,group_id,bank_name,display_name) VALUES(3,1,'test','Test');`);
+    const repo = new BankTransactionsRepository(db);
+    const data = {
+      connection_id: 3,
+      external_id: 'corrected-direction',
+      date: '2026-12-01',
+      amount: 20,
+      currency: 'EUR',
+      sign_type: 'debit' as const,
+      status: 'pending' as const,
+      raw_data: '{"hold":false}',
+    };
+    const debit = repo.storeEvidence(data, '2026-12-01T10:00:00Z');
+    if (!debit) throw new Error('Expected test debit');
+    repo.storeEvidence(
+      { ...data, sign_type: 'credit', status: 'skipped_reversal' },
+      '2026-12-01T11:00:00Z',
+    );
+    mockGroups.findByTelegramGroupId.mockReturnValue(group);
+    mockUsers.findByTelegramId.mockReturnValue(user);
+    mockBankTransactions.findById.mockImplementation((id, groupId) => repo.findById(id, groupId));
+    mockTransaction.mockImplementation((fn) => fn());
+    await handleBankConfirmCallback(
+      makeCallbackCtx({ data: `bank_confirm:${debit.id}` }) as never,
+      debit.id,
+      100,
+    );
+    await handleBankNoCommentCallback(
+      makeCallbackCtx({ data: `bank_nocomment:${debit.id}:v1` }) as never,
+      debit.id,
+      100,
+    );
+    expect(mockExpenses.create).not.toHaveBeenCalled();
+    expect(mockBankTransactions.setEditInProgress).not.toHaveBeenCalled();
+    expect(senderModule.editMessageText).not.toHaveBeenCalled();
+    expect(repo.findById(debit.id, 1)?.status).toBe('skipped_reversal');
+  } finally {
+    db.close();
+  }
+});
+
+test('legacy handlers defensively reject a pending credit even with a current card revision', async () => {
+  const credit = makeTx({
+    sign_type: 'credit',
+    evidence_revision: 1,
+    edit_in_progress: 1,
+    awaiting_comment: 1,
+  });
+  mockGroups.findByTelegramGroupId.mockReturnValue(group);
+  mockUsers.findByTelegramId.mockReturnValue(user);
+  mockBankTransactions.findById.mockReturnValue(credit);
+  mockBankTransactions.findPendingByConnectionId.mockReturnValue([credit]);
+  mockBankConnections.findActiveByGroupId.mockReturnValue([{ id: 3 }]);
+  mockTransaction.mockImplementation((fn) => fn());
+  await handleBankConfirmCallback(makeCallbackCtx({ data: 'bank_confirm:7:v1' }) as never, 7, 100);
+  await handleBankNewCallback(makeCallbackCtx({ data: 'bank_new:7:v1' }) as never, 7, 100);
+  await handleBankNoCommentCallback(
+    makeCallbackCtx({ data: 'bank_nocomment:7:v1' }) as never,
+    7,
+    100,
+  );
+  await handleBankMergeCallback(
+    makeCallbackCtx({ data: 'bank_merge:7:50:v1' }) as never,
+    7,
+    50,
+    100,
+  );
+  await handleBankReceiptCallback(
+    makeCallbackCtx({ data: 'bank_receipt:7:50:v1' }) as never,
+    7,
+    50,
+    100,
+  );
+  const handled = await handleBankEditReply(makeMsgCtx() as never, 100, 'comment', 555);
+  expect(handled).toBe(false);
+  expect(mockExpenses.create).not.toHaveBeenCalled();
+  expect(mockBankTransactions.updateStatus).not.toHaveBeenCalled();
+  expect(mockBankTransactions.setAwaitingComment).not.toHaveBeenCalled();
+  expect(mockBankSendMessage).not.toHaveBeenCalled();
 });

@@ -183,6 +183,14 @@ async function fetchExchangeRates(): Promise<Record<CurrencyCode, number> | null
       return null;
     }
 
+    // Persist only the API's own dated observations, never the offline fallback table.
+    try {
+      const { persistCurrentBankFx } = await import('../bank/proposal-fx');
+      persistCurrentBankFx(data);
+    } catch {
+      logger.warn('[CURRENCY] Could not persist dated bank FX observations');
+    }
+
     // Convert from "1 EUR = X OTHER" to "1 OTHER = X EUR"
     const rates = buildEurRates(data.rates);
     cachedRatesStr = buildRateStrings(data.rates);

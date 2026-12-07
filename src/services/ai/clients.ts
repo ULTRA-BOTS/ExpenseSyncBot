@@ -35,10 +35,16 @@ export function zaiClient(): OpenAI {
   return _zai;
 }
 
+function configuredClaudeTokens(): (string | undefined)[] {
+  return [env.CLAUDE_API_TOKEN, env.CLAUDE_API_TOKEN2, env.CLAUDE_API_TOKEN3];
+}
+export function hasClaudeCredentials(): boolean {
+  return configuredClaudeTokens().some((token) => !!token?.trim());
+}
 export function claudeClient(): OpenAI {
   if (!_claude) {
     _claude = createClaudeClient({
-      tokens: [env.CLAUDE_API_TOKEN, env.CLAUDE_API_TOKEN2, env.CLAUDE_API_TOKEN3],
+      tokens: configuredClaudeTokens(),
       transport: env.AI_CLAUDE_TRANSPORT ?? 'native',
       baseURL: env.CLAUDE_BASE_URL,
       timeout: DEFAULT_TIMEOUT_MS,
