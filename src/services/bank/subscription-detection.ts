@@ -338,7 +338,7 @@ function baseCandidate(
               topicFor(c.tx.connection_id, input) === topicFor(first.tx.connection_id, input)
             : c.scope === first.scope) &&
           c.matched &&
-          c.tx.date.slice(0, 7) === input.month,
+          c.tx.date.slice(0, 7) === (monthly ? input.month : first.tx.date.slice(0, 7)),
       )
       .map((c) => c.tx.id),
     evidenceTransactionIds: [],

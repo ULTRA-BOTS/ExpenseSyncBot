@@ -31,7 +31,9 @@ const { DatabaseService } = await import('../../database');
 const raw = createTestDb();
 const database = new DatabaseService(raw);
 mock.module('../../database', () => ({ database }));
-const { readBankProposalAnalysis } = await import('./proposal-service');
+const { processBankProposals, readBankProposalAnalysis, refreshBankProposal } = await import(
+  './proposal-service'
+);
 const { handleBankProposalCallback } = await import('../../bot/commands/bank/proposal-callbacks');
 
 beforeEach(() => {
@@ -125,6 +127,56 @@ function seriesSnapshot() {
     )
     .all();
 }
+test('a live proposal keeps its payload through automatic cycles and records on the first click', async () => {
+  setSystemTime(new Date('2026-12-04T10:10:00Z'));
+  charge(1, '2026-11-03', 20);
+  charge(2, '2026-12-03', 20);
+  raw.exec(`INSERT INTO expenses(id,group_id,user_id,date,category,comment,amount,currency,eur_amount)
+    VALUES(101,1,1,'2026-11-03','Tools','Example Software',20,'USD',18);
+    UPDATE bank_transactions SET matched_expense_id=101,status='confirmed' WHERE id=1;
+    UPDATE bank_transactions SET booking_origin='live',booked_at='2026-12-04T10:05:00Z' WHERE id=2;
+    INSERT INTO bank_proposal_settings(group_id,enabled,enabled_at,timezone)
+      VALUES(1,1,'2026-12-04T10:00:00Z','Europe/Belgrade');
+    INSERT OR REPLACE INTO bank_fx_rates(rate_date,currency,usd_per_unit,source)
+      VALUES('2026-12-03','EUR',1.1,'synthetic');`);
+  raw
+    .query('INSERT INTO bank_subscription_series(group_id,series_key,payload_json) VALUES(1,?,?)')
+    .run(
+      'known-live',
+      JSON.stringify({
+        key: 'known-live',
+        connectionId: 1,
+        accountId: 'card-a',
+        merchantKey: 'example software',
+        currency: 'USD',
+        expectedAmount: 20,
+        anchorDay: 3,
+        intervalMonths: 1,
+        confirmedAt: '2026-11-03T12:00:00Z',
+        lastTransactionDate: '2026-11-03',
+      }),
+    );
+  const group = database.groups.findById(1);
+  assert(group);
+  await processBankProposals(1);
+  const row = raw
+    .query<{ id: number }, []>(
+      "SELECT id FROM bank_proposal_items WHERE json_extract(payload_json,'$.transactionIds[0]')=2",
+    )
+    .get();
+  assert(row);
+  database.bankProposals.setCategories(row.id, 1, [1]);
+  const item = database.bankProposals.find(row.id, 1);
+  assert(item);
+  expect(item.payload.transactionIds).toEqual([2]);
+  expect(refreshBankProposal(item, group)).toEqual(item.payload);
+  await processBankProposals(1);
+  expect(database.bankProposals.find(item.id, 1)?.revision).toBe(item.revision);
+  await handleBankProposalCallback(request('record', item));
+  expect(database.bankProposals.find(item.id, 1)?.status).toBe('recorded');
+  expect(database.expenses.findByGroupId(1)).toHaveLength(2);
+  expect(database.bankProposals.sources(1, [1])[0]?.matched_expense_id).toBe(101);
+});
 for (const count of [2, 4])
   test(`chooses existing series ${count} after Record without changing its expense or sibling series`, async () => {
     knownSeries(count);
@@ -426,4 +478,32 @@ test('a unique Same rejects changed calendar evidence after the displayed card',
   expect(database.bankProposals.find(saved.id, 1)?.relation_state).toBe('pending');
   expect(database.bankProposals.paymentFeedback(1)).toEqual([]);
   expect(database.expenses.findByGroupId(1)).toEqual(expenses);
+});
+
+test('runtime feedback uses the same local day as the group analysis cutoff', () => {
+  setSystemTime(new Date('2026-03-04T02:00:00Z'));
+  charge(1, '2026-03-03', 20);
+  raw.exec("INSERT INTO bank_proposal_settings(group_id,timezone) VALUES(1,'America/Los_Angeles')");
+  raw
+    .query(
+      'INSERT INTO bank_payment_feedback(group_id,connection_id,external_id,payload_json) VALUES(1,1,?,?)',
+    )
+    .run(
+      'synthetic-1',
+      JSON.stringify({
+        connectionId: 1,
+        accountId: 'card-a',
+        merchantKey: 'example software',
+        currency: 'USD',
+        externalId: 'synthetic-1',
+        sourceDate: '2026-03-03',
+        observedAt: '2026-03-04T02:00:00Z',
+        purpose: 'manual',
+      }),
+    );
+  const group = database.groups.findById(1);
+  assert(group);
+  expect(readBankProposalAnalysis(group, '2026-03').subscriptions).toMatchObject([
+    { kind: 'manual_payment', transactionIds: [1] },
+  ]);
 });

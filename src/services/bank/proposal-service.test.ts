@@ -146,6 +146,7 @@ test('month-end selection uses the group calendar instead of the server UTC mont
   await processBankProposals(1);
   expect(observed?.asOf).toBe('2026-12-01');
   expect(observed?.month).toBe('2026-11');
+  expect(observed?.timezone).toBe('Europe/Belgrade');
   expect(send).toHaveBeenCalledTimes(1);
 });
 

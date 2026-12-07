@@ -4,13 +4,10 @@ import { z } from 'zod';
 import { SUPPORTED_CURRENCIES } from '../../config/constants';
 import { BankTransactionsRepository } from '../../database/repositories/bank-transactions.repository';
 import type { BankTransaction } from '../../database/types';
-import { bankMerchantIdentity, bankOriginalAmount } from './subscription-data';
+import { bankMerchantIdentity, bankOriginalAmount, validDate } from './subscription-data';
 
 const identifier = z.number().int().positive();
-const date = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine((value) => Number.isFinite(Date.parse(value)));
+const date = z.string().refine(validDate);
 const timestamp = z.string().refine((value) => Number.isFinite(Date.parse(value)));
 const currency = z.enum(SUPPORTED_CURRENCIES);
 const transaction = z.object({
@@ -26,7 +23,8 @@ const transaction = z.object({
   merchant_normalized: z.string().nullable().default(null),
   mcc: z.number().int().nullable().default(null),
   invoice_amount: z.number().nonnegative().nullable().default(null),
-  invoice_currency: currency.nullable().default(null),
+  // Bank invoice metadata can name a currency that valuation does not support.
+  invoice_currency: z.string().min(1).nullable().default(null),
   raw_data: z.string().refine((value) => {
     try {
       JSON.parse(value);
@@ -101,6 +99,7 @@ type ExistingBootstrapTransaction = Pick<
   | 'invoice_currency'
   | 'matched_expense_id'
   | 'matched_receipt_id'
+  | 'raw_data'
 >;
 
 const transferNoticeMetadata = z.object({
@@ -207,7 +206,21 @@ function validateStoredTransferCredit(
     throw new Error('Reviewed bank evidence conflicts with an existing transfer credit');
 }
 
+function validateTransferCounterparts(input: BootstrapInput): void {
+  const sources = new Set(input.transactions.map((tx) => tx.external_id));
+  const claimedCredits = new Set<string>();
+  for (const tx of input.transactions) {
+    const transfer = historicalTransfer(tx.raw_data);
+    if (!transfer) continue;
+    const creditId = transfer.to.externalId;
+    if (sources.has(creditId) || claimedCredits.has(creditId))
+      throw new Error('Canonical transfer counterpart identity conflicts within the batch');
+    claimedCredits.add(creditId);
+  }
+}
+
 function validateTransferStorage(db: Database, input: BootstrapInput, bankName: string): void {
+  validateTransferCounterparts(input);
   for (const tx of input.transactions) {
     const transfer = historicalTransfer(tx.raw_data);
     if (!transfer) continue;
@@ -386,33 +399,49 @@ function baselineMigrationReady(db: Database, input: BootstrapInput): boolean {
 }
 
 type InvoicePair = Pick<BankTransaction, 'invoice_amount' | 'invoice_currency'>;
+type InvoiceSource = InvoicePair & Pick<BankTransaction, 'raw_data'>;
+const rawInvoice = z.object({
+  invoice_sum: z.number(),
+  invoice_currency: z.string().min(1),
+});
+
+function coherentInvoice(source: InvoiceSource): InvoicePair | null {
+  if (hasCompleteInvoice(source))
+    return { invoice_amount: source.invoice_amount, invoice_currency: source.invoice_currency };
+  try {
+    const parsed = rawInvoice.safeParse(JSON.parse(source.raw_data));
+    return parsed.success
+      ? {
+          invoice_amount: Math.abs(parsed.data.invoice_sum),
+          invoice_currency: parsed.data.invoice_currency,
+        }
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 function hasCompleteInvoice(source: InvoicePair): boolean {
   return source.invoice_amount !== null && source.invoice_currency !== null;
 }
 
-function conflictingInvoice(existing: InvoicePair, incoming: InvoicePair): boolean {
+function conflictingInvoice(existing: InvoiceSource, incoming: InvoiceSource): boolean {
+  const prior = coherentInvoice(existing);
+  const next = coherentInvoice(incoming);
   return (
-    hasCompleteInvoice(existing) &&
-    hasCompleteInvoice(incoming) &&
-    (existing.invoice_amount !== incoming.invoice_amount ||
-      existing.invoice_currency !== incoming.invoice_currency)
+    prior !== null &&
+    next !== null &&
+    (prior.invoice_amount !== next.invoice_amount ||
+      prior.invoice_currency !== next.invoice_currency)
   );
 }
 
 function preserveExistingInvoice(
   tx: BootstrapTransaction,
-  existing: InvoicePair | null,
+  existing: InvoiceSource | null,
 ): BootstrapTransaction {
-  if (!existing || !hasCompleteInvoice(existing)) return tx;
-  const retainedCurrency = currency.safeParse(existing.invoice_currency);
-  if (!retainedCurrency.success)
-    throw new Error('Existing invoice currency is outside the bootstrap schema');
-  return {
-    ...tx,
-    invoice_amount: existing.invoice_amount,
-    invoice_currency: retainedCurrency.data,
-  };
+  const retained = existing ? coherentInvoice(existing) : null;
+  return retained ? { ...tx, ...retained } : tx;
 }
 
 function checkedExistingTransaction(
@@ -422,7 +451,7 @@ function checkedExistingTransaction(
   const existing = db
     .query<ExistingBootstrapTransaction, [number, string]>(
       `SELECT id,amount,currency,date,account_id,sign_type,invoice_amount,invoice_currency,
-        matched_expense_id,matched_receipt_id
+        matched_expense_id,matched_receipt_id,raw_data
       FROM bank_transactions WHERE connection_id=? AND external_id=?`,
     )
     .get(tx.connection_id, tx.external_id);

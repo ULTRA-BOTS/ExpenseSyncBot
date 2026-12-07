@@ -35,6 +35,11 @@ export interface ProposalCharge {
   reviewRequired: boolean;
 }
 
+type RefundIdentity = Pick<ProposalCharge, 'tx' | 'scope' | 'merchantGroupKey' | 'refundOf'>;
+interface UnvaluedRefund extends RefundIdentity {
+  currency: null;
+}
+
 export function merchantIdentity(name: string): string {
   return name
     .normalize('NFKC')
@@ -111,6 +116,10 @@ function possibleExpenses(charge: ProposalCharge, input: BankProposalInput): num
       const bankMatches =
         expense.currency === charge.tx.currency &&
         sameMoney(expense.amount, charge.tx.amount, expense.currency);
+      const netAmount =
+        charge.refunds.length > 0 ? chargeValue(charge, expense.currency, input) : null;
+      const netMatches =
+        netAmount !== null && sameMoney(expense.amount, netAmount, expense.currency);
       const linkedSettlementMatches =
         settlement !== undefined &&
         settlements.every((e) => e.amount === settlement.amount && e.date === settlement.date) &&
@@ -119,7 +128,7 @@ function possibleExpenses(charge: ProposalCharge, input: BankProposalInput): num
         tokens.length > 0 &&
         expense.date <= input.asOf &&
         expense.created_at.slice(0, 10) <= input.asOf &&
-        (originalMatches || bankMatches || linkedSettlementMatches) &&
+        (originalMatches || bankMatches || linkedSettlementMatches || netMatches) &&
         dayDistance(expense.date, charge.tx.date) <= 3 &&
         tokens.some((word) => merchantIdentity(expense.comment).split(' ').includes(word))
       );
@@ -254,7 +263,7 @@ function readCharge(
   tx: BankTransaction,
   input: BankProposalInput,
   diagnostics: BankProposalDiagnostic[],
-): ProposalCharge | null {
+): ProposalCharge | UnvaluedRefund | null {
   if (!eligibleTransaction(tx, input)) return null;
   const raw = settledMetadata(tx, diagnostics);
   if (!raw) return null;
@@ -264,29 +273,31 @@ function readCharge(
     tx.mcc,
   );
   if (!merchantKey && (tx.sign_type === 'debit' || !raw.refund_of_external_id)) return null;
-  const original = bankOriginalAmount(tx);
-  if (!original) {
-    diagnostics.push({ code: 'unsupported_currency', transactionIds: [tx.id] });
-    return null;
-  }
-  const { amount, currency } = original;
-  const charge: ProposalCharge = {
+  const identity = {
     tx,
     merchantKey,
     merchantGroupKey,
     scope: JSON.stringify([tx.connection_id, tx.account_id, merchantKey]),
+    refundOf: raw.refund_of_external_id,
+  };
+  const original = bankOriginalAmount(tx);
+  if (!original) {
+    diagnostics.push({ code: 'unsupported_currency', transactionIds: [tx.id] });
+    return tx.sign_type === 'debit' ? null : { ...identity, currency: null };
+  }
+  const { amount, currency } = original;
+  const charge: ProposalCharge = {
+    ...identity,
     amount,
     remaining: amount,
     currency,
     blocked: false,
-    refundOf: raw.refund_of_external_id,
     refundIds: [],
     refunds: [],
     possibleExpenseIds: [],
     reviewRequired: false,
     matched: validExistingLink(tx, input),
   };
-  reconcileCharge(charge, input, diagnostics);
   return charge;
 }
 
@@ -331,7 +342,7 @@ function uniqueSources(
 }
 
 function refundDebit(
-  credit: ProposalCharge,
+  credit: RefundIdentity,
   charges: ProposalCharge[],
 ): ProposalCharge | undefined {
   if (!credit.refundOf) return undefined;
@@ -339,14 +350,12 @@ function refundDebit(
     (charge) =>
       charge.tx.external_id === credit.refundOf &&
       charge.tx.connection_id === credit.tx.connection_id &&
-      charge.tx.account_id === credit.tx.account_id &&
-      charge.tx.sign_type === 'debit' &&
-      charge.tx.date <= credit.tx.date,
+      charge.tx.sign_type === 'debit',
   );
 }
 
 function blockAmbiguousRefund(
-  credit: ProposalCharge,
+  credit: RefundIdentity,
   debit: ProposalCharge | undefined,
   charges: ProposalCharge[],
 ): void {
@@ -356,7 +365,10 @@ function blockAmbiguousRefund(
   }
   for (const charge of charges) {
     if (
-      charge.scope === credit.scope &&
+      (charge.scope === credit.scope ||
+        (charge.tx.connection_id === credit.tx.connection_id &&
+          credit.merchantGroupKey !== '' &&
+          charge.merchantGroupKey === credit.merchantGroupKey)) &&
       charge.tx.sign_type === 'debit' &&
       charge.tx.date <= credit.tx.date
     )
@@ -372,6 +384,7 @@ function applyRefund(
   const debit = refundDebit(credit, charges);
   if (
     debit &&
+    debit.tx.date <= credit.tx.date &&
     debit.currency === credit.currency &&
     (credit.amount <= debit.remaining || sameMoney(credit.amount, debit.remaining, debit.currency))
   ) {
@@ -392,14 +405,23 @@ export function normalizedCharges(
   diagnostics: BankProposalDiagnostic[],
 ): ProposalCharge[] {
   const charges: ProposalCharge[] = [];
+  const unvaluedRefunds: UnvaluedRefund[] = [];
   for (const tx of uniqueSources(input.transactions, diagnostics)) {
     const charge = readCharge(tx, input, diagnostics);
-    if (charge) charges.push(charge);
+    if (!charge) continue;
+    if (charge.currency === null) unvaluedRefunds.push(charge);
+    else charges.push(charge);
   }
   charges.sort((a, b) => a.tx.date.localeCompare(b.tx.date) || a.tx.id - b.tx.id);
   for (const credit of charges.filter((charge) => charge.tx.sign_type !== 'debit'))
     applyRefund(credit, charges, diagnostics);
-  return charges.filter((charge) => charge.tx.sign_type === 'debit');
+  for (const credit of unvaluedRefunds) {
+    blockAmbiguousRefund(credit, refundDebit(credit, charges), charges);
+    diagnostics.push({ code: 'ambiguous_refund', transactionIds: [credit.tx.id] });
+  }
+  const debits = charges.filter((charge) => charge.tx.sign_type === 'debit');
+  for (const debit of debits) reconcileCharge(debit, input, diagnostics);
+  return debits;
 }
 
 function usdRate(currency: string, date: string, input: BankProposalInput): number | null {

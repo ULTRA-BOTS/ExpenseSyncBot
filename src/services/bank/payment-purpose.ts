@@ -23,6 +23,20 @@ function sameScope(charge: ProposalCharge, feedback: BankPaymentFeedback): boole
   );
 }
 
+function feedbackDay(feedback: BankPaymentFeedback, timezone: string): string {
+  if (!Number.isFinite(Date.parse(feedback.observedAt))) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(feedback.observedAt));
+  } catch {
+    return '';
+  }
+}
+
 /** Exact answers are visible after observation; future manual top-ups require a prior explicit scoped answer. */
 export function paymentPurpose(
   charge: ProposalCharge,
@@ -30,9 +44,7 @@ export function paymentPurpose(
   hasConfirmedDueSeries = false,
 ): BankPaymentPurpose | null {
   const observedDay = (feedback: BankPaymentFeedback) =>
-    Number.isFinite(Date.parse(feedback.observedAt))
-      ? new Date(feedback.observedAt).toISOString().slice(0, 10)
-      : '';
+    feedbackDay(feedback, input.timezone ?? 'UTC');
   const valid = (input.paymentFeedback ?? []).filter(
     (feedback) =>
       sameScope(charge, feedback) &&

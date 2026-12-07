@@ -3,6 +3,7 @@
 import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { bankOriginalAmount } from '../../services/bank/subscription-data';
 import { createTestDb } from '../../test-utils/db';
 import { bankCardDeliveryMigration } from '../migrations/bank-card-delivery';
 import { BankTransactionsRepository } from './bank-transactions.repository';
@@ -254,4 +255,92 @@ test('delivery migration keeps disabled backlog eligible and holds prior untrack
   expect(repo.findById(backlog.id, 1)?.card_delivery_state).toBe('pending');
   expect(repo.findById(prior.id, 1)?.card_delivery_state).toBe('unknown');
   expect(repo.findById(delivered.id, 1)?.card_delivery_state).toBe('sent');
+});
+
+test.each([
+  { invoice_amount: null, invoice_currency: 'GBP', raw: { invoice_currency: 'GBP' } },
+  { invoice_amount: 200, invoice_currency: null, raw: { invoice_sum: 200 } },
+])('invoice refresh never joins an incomplete incoming pair to old raw evidence: %j', (partial) => {
+  const initial = repo.storeEvidence(
+    {
+      ...data(false),
+      amount: 100,
+      currency: 'EUR',
+      invoice_amount: 110,
+      invoice_currency: 'USD',
+      raw_data: '{"hold":false,"invoice_sum":110,"invoice_currency":"USD","bank_note":"keep"}',
+    },
+    '2026-11-25T10:00:00Z',
+  );
+  assert(initial);
+  repo.storeEvidence(
+    {
+      ...data(false),
+      amount: 100,
+      currency: 'EUR',
+      invoice_amount: partial.invoice_amount,
+      invoice_currency: partial.invoice_currency,
+      raw_data: JSON.stringify({ hold: false, ...partial.raw }),
+    },
+    '2026-11-26T10:00:00Z',
+  );
+  const actual = repo.findById(initial.id, 1);
+  assert(actual);
+  expect(bankOriginalAmount(actual)).toEqual({ amount: 100, currency: 'EUR' });
+  const raw = JSON.parse(actual.raw_data);
+  expect(raw.bank_note).toBe('keep');
+  expect(raw.invoice_sum).toBe(partial.raw.invoice_sum);
+  expect(raw.invoice_currency).toBe(partial.raw.invoice_currency);
+});
+
+test('a corrected account currency clears stale raw original invoice evidence', () => {
+  const initial = repo.storeEvidence(
+    {
+      ...data(false),
+      amount: 100,
+      currency: 'EUR',
+      invoice_amount: 110,
+      invoice_currency: 'USD',
+      raw_data: '{"hold":false,"invoice_sum":110,"invoice_currency":"USD"}',
+    },
+    '2026-11-25T10:00:00Z',
+  );
+  assert(initial);
+  repo.storeEvidence(
+    {
+      ...data(false),
+      amount: 105,
+      currency: 'USD',
+      invoice_amount: null,
+      invoice_currency: null,
+      raw_data: '{"hold":false}',
+    },
+    '2026-11-26T10:00:00Z',
+  );
+  const actual = repo.findById(initial.id, 1);
+  assert(actual);
+  expect(bankOriginalAmount(actual)).toEqual({ amount: 105, currency: 'USD' });
+  expect(JSON.parse(actual.raw_data)).toEqual({ hold: false });
+});
+
+test('merchant correction clears an old alias but unchanged merchant retains its approved alias', () => {
+  const initial = repo.storeEvidence(
+    { ...data(false), merchant: 'Old Provider', merchant_normalized: 'Approved old provider' },
+    '2026-11-25T10:00:00Z',
+  );
+  assert(initial);
+  repo.storeEvidence(
+    { ...data(false), merchant: 'Old Provider', merchant_normalized: null },
+    '2026-11-26T10:00:00Z',
+  );
+  expect(repo.findById(initial.id, 1)?.merchant_normalized).toBe('Approved old provider');
+  repo.storeEvidence(
+    { ...data(false), merchant: 'Corrected Provider', merchant_normalized: null },
+    '2026-11-27T10:00:00Z',
+  );
+  expect(repo.findById(initial.id, 1)).toMatchObject({
+    merchant: 'Corrected Provider',
+    merchant_normalized: null,
+    evidence_revision: 1,
+  });
 });

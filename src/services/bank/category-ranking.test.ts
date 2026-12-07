@@ -280,9 +280,11 @@ import { flushAiUsageRecording } from '../ai/usage-recorder';
 it('native Claude lookup uses a bounded server search and records real reported usage', async () => {
   const oldToken = env.CLAUDE_API_TOKEN;
   const oldToken2 = env.CLAUDE_API_TOKEN2;
+  const oldToken3 = env.CLAUDE_API_TOKEN3;
   const oldModel = env.CLAUDE_FAST_MODEL;
   env.CLAUDE_API_TOKEN = 'synthetic-public-lookup-key';
   env.CLAUDE_API_TOKEN2 = '';
+  env.CLAUDE_API_TOKEN3 = '';
   env.CLAUDE_FAST_MODEL = 'claude-haiku-test';
   resetClients();
   let sentBody = '';
@@ -328,6 +330,7 @@ it('native Claude lookup uses a bounded server search and records real reported 
     network.mockRestore();
     env.CLAUDE_API_TOKEN = oldToken;
     env.CLAUDE_API_TOKEN2 = oldToken2;
+    env.CLAUDE_API_TOKEN3 = oldToken3 ?? '';
     env.CLAUDE_FAST_MODEL = oldModel;
     resetClients();
   }
@@ -442,9 +445,19 @@ it('coalesces concurrent lookups and refreshes expired evidence', async () => {
 });
 
 it('reports missing Claude credentials without treating that as a failed web search', async () => {
-  const old = [env.CLAUDE_API_TOKEN, env.CLAUDE_API_TOKEN2];
+  const old = [env.CLAUDE_API_TOKEN, env.CLAUDE_API_TOKEN2, env.CLAUDE_API_TOKEN3];
   env.CLAUDE_API_TOKEN = '';
   env.CLAUDE_API_TOKEN2 = '';
+  env.CLAUDE_API_TOKEN3 = '';
+  resetClients();
+  const network = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(
+      async () => {
+        throw new Error('Missing credentials must not reach a provider');
+      },
+      { preconnect: () => undefined },
+    ),
+  );
   try {
     const result = await getMerchantEvidence({ merchantName: 'No Credentials Vendor', mcc: null });
     expect(result).toEqual({ status: 'unavailable', reason: 'missing_claude_key' });
@@ -454,9 +467,13 @@ it('reports missing Claude credentials without treating that as a failed web sea
       country: 'US',
     });
     expect(cached.status).toBe('cached');
+    expect(network).not.toHaveBeenCalled();
   } finally {
+    network.mockRestore();
     env.CLAUDE_API_TOKEN = old[0] ?? '';
     env.CLAUDE_API_TOKEN2 = old[1] ?? '';
+    env.CLAUDE_API_TOKEN3 = old[2] ?? '';
+    resetClients();
   }
 });
 
@@ -484,6 +501,9 @@ it.each([
   'Synthetic Person +1 (202) 555 01 23',
   'Synthetic Person 12-34-56-78',
   'Synthetic Person +٣٣ ٦ ١٢ ٣٤ ٥٦ ٧٨',
+  'Synthetic Person +1–202–555–01–23',
+  'Synthetic Person +1−202−555−01−23',
+  'Synthetic Person +1·202·555·01·23',
 ])('keeps fragmented private identifiers out of public research: %s', async (merchantName) => {
   let calls = 0;
   const result = await getMerchantEvidence(

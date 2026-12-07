@@ -25,24 +25,65 @@ mock.module('../../database', () => ({ database: service, _budgetWriter: () => s
 let rows = new Map<string, Expense[]>();
 let failDelete = false;
 let failAfterDelete = false;
-const sheetDelete = mock<SheetWriter['findAndDeleteExpenseRow']>(async (_conn, sheetId, wanted) => {
+// Keep the real row matcher, write queue and row-index deletion; only Google I/O is synthetic.
+const googleDelete = mock(
+  async (request: {
+    spreadsheetId: string;
+    requestBody: {
+      requests: { deleteDimension: { range: { startIndex: number; endIndex: number } } }[];
+    };
+  }) => {
+    for (const {
+      deleteDimension: { range },
+    } of request.requestBody.requests) {
+      const sheetRows = rows.get(request.spreadsheetId) ?? [];
+      rows.set(
+        request.spreadsheetId,
+        sheetRows.filter((_, index) => index + 1 < range.startIndex || index + 1 >= range.endIndex),
+      );
+    }
+    return { data: {} };
+  },
+);
+mock.module('googleapis', () => ({
+  google: {
+    sheets: () => ({
+      spreadsheets: {
+        values: {
+          get: async ({ spreadsheetId }: { spreadsheetId: string }) => ({
+            data: {
+              values: [
+                ['Дата', 'Категория', 'Комментарий', 'EUR (calc)', 'USD ($)', 'OMR (﷼)', 'EUR (€)'],
+                ...(rows.get(spreadsheetId) ?? []).map((row) => [
+                  row.date,
+                  row.category,
+                  row.comment,
+                  row.eur_amount,
+                  ...['USD', 'OMR', 'EUR'].map((currency) =>
+                    row.currency === currency ? row.amount : '',
+                  ),
+                ]),
+              ],
+            },
+          }),
+        },
+        get: async () => ({
+          data: { sheets: [{ properties: { title: 'Expenses', sheetId: 0 } }] },
+        }),
+        batchUpdate: googleDelete,
+      },
+    }),
+  },
+}));
+mock.module('../google/oauth', () => ({ getAuthenticatedClient: () => ({}) }));
+const { findAndDeleteExpenseRow } = await import('../google/sheets-rows');
+const sheetDelete = mock<SheetWriter['findAndDeleteExpenseRow']>(async (conn, sheetId, wanted) => {
   if (failDelete) throw new Error('Synthetic uncertain Google response');
-  const sheetRows = rows.get(sheetId) ?? [];
-  const index = sheetRows.findIndex(
-    (row) =>
-      row.date === wanted.date &&
-      row.category === wanted.category &&
-      row.comment === wanted.comment &&
-      row.amount === wanted.amount &&
-      row.currency === wanted.currency,
-  );
-  if (index < 0) return { deletedRowIndex: null };
-  rows.set(
-    sheetId,
-    sheetRows.filter((_, position) => position !== index),
-  );
-  if (failAfterDelete) throw new Error('Synthetic lost response after committed delete');
-  return { deletedRowIndex: index + 2 };
+  const result = await findAndDeleteExpenseRow(conn, sheetId, wanted);
+  if (failAfterDelete && result.deletedRowIndex !== null) {
+    throw new Error('Synthetic lost response after committed delete');
+  }
+  return result;
 });
 let recorder: ExpenseRecorder;
 const recorderModule = await import('../expense-recorder');
@@ -58,6 +99,7 @@ beforeEach(() => {
   failDelete = false;
   failAfterDelete = false;
   sheetDelete.mockClear();
+  googleDelete.mockClear();
   logger.error.mockClear();
   logger.warn.mockClear();
   recorder = new recorderModule.ExpenseRecorder({
@@ -289,4 +331,67 @@ test('a lost delete response cannot blindly remove an identical peer on retry', 
       'SELECT sheet_state, sheet_spreadsheet_id FROM bank_proposal_items',
     ),
   ).toEqual({ sheet_state: 'delete_unknown', sheet_spreadsheet_id: 'SHEET-2026' });
+});
+
+test.each([
+  ['USD', 20.004, 20],
+  ['OMR', 1.2344, 1.234],
+] as const)('native %s tolerance cannot delete a peer with a different stored EUR value', async (currency, amount, peerAmount) => {
+  const { groupId, expense, ctx } = seed();
+  service.exec(
+    'UPDATE expenses SET amount = ?, currency = ? WHERE id = ?',
+    amount,
+    currency,
+    expense.id,
+  );
+  service.groupSpreadsheets.setYear(groupId, 2025, 'SHEET-2026');
+  const peer = service.expenses.create({
+    ...expense,
+    amount: peerAmount,
+    currency,
+    eur_amount: 19,
+  });
+  rows.set('SHEET-2026', [peer]);
+
+  const result = await executeTool('delete_expense', { expense_id: expense.id }, ctx);
+
+  expect(result.success).toBe(false);
+  expect(sheetDelete).not.toHaveBeenCalled();
+  expect(googleDelete).not.toHaveBeenCalled();
+  expect(rows.get('SHEET-2026')).toEqual([peer]);
+  expect(service.expenses.findById(expense.id)).toMatchObject({ amount, currency, eur_amount: 18 });
+  expect(service.expenses.findById(peer.id)).toMatchObject({ eur_amount: 19 });
+  expect(sourceState()?.matched_expense_id).toBe(expense.id);
+  expect(proposalState()?.status).toBe('recorded');
+});
+
+test.each([
+  ['USD', 20.004, 20.01],
+  ['OMR', 1.2344, 1.235],
+] as const)('a distinct %s minor unit owner stays separate in the guard and actual matcher', async (currency, amount, peerAmount) => {
+  const { groupId, expense, ctx } = seed();
+  service.exec(
+    'UPDATE expenses SET amount = ?, currency = ? WHERE id = ?',
+    amount,
+    currency,
+    expense.id,
+  );
+  service.groupSpreadsheets.setYear(groupId, 2025, 'SHEET-2026');
+  const target = { ...expense, amount, currency };
+  const peer = service.expenses.create({
+    ...expense,
+    amount: peerAmount,
+    currency,
+    eur_amount: 19,
+  });
+  rows.set('SHEET-2026', [peer, target]);
+
+  const result = await executeTool('delete_expense', { expense_id: expense.id }, ctx);
+
+  expect(result.success).toBe(true);
+  expect(googleDelete).toHaveBeenCalledTimes(1);
+  expect(rows.get('SHEET-2026')).toEqual([peer]);
+  expect(service.expenses.findById(expense.id)).toBeNull();
+  expect(service.expenses.findById(peer.id)).toMatchObject({ amount: peerAmount, eur_amount: 19 });
+  expect(sourceState()?.status).toBe('skipped');
 });

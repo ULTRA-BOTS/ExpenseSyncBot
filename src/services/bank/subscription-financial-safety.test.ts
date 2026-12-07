@@ -297,3 +297,203 @@ describe('bank proposal financial representations', () => {
     });
   });
 });
+
+describe('reviewed refund identity and net reconciliation', () => {
+  it('nets an explicit same-connection refund paid to another owned account', () => {
+    const result = analyze(
+      [
+        tx(1, '2026-03-05', 100),
+        tx(2, '2026-03-06', 40, {
+          account_id: 'card-b',
+          sign_type: 'credit',
+          raw_data: '{"hold":false,"refund_of_external_id":"bank-1"}',
+        }),
+      ],
+      { accounts: [account, { ...account, id: 2, account_id: 'card-b' }] },
+    );
+    expect(result.monthly[0]).toMatchObject({
+      amount: 60,
+      transactionIds: [1],
+      refundTransactionIds: [2],
+    });
+  });
+
+  it('does not resolve an external ID on a different connection as a refund target', () => {
+    const result = analyze(
+      [
+        tx(1, '2026-03-05', 100),
+        tx(2, '2026-03-06', 40, {
+          connection_id: 2,
+          sign_type: 'credit',
+          raw_data: '{"hold":false,"refund_of_external_id":"bank-1"}',
+        }),
+      ],
+      { accounts: [account, { ...account, id: 2, connection_id: 2 }] },
+    );
+    expect(result.monthly[0]).toMatchObject({
+      amount: 100,
+      transactionIds: [1],
+      refundTransactionIds: [],
+    });
+  });
+
+  it('requires reconciliation for already recorded native net and gross amounts', () => {
+    const result = analyze(
+      [
+        tx(1, '2026-03-05', 100),
+        tx(2, '2026-03-06', 40, {
+          sign_type: 'credit',
+          raw_data: '{"hold":false,"refund_of_external_id":"bank-1"}',
+        }),
+      ],
+      {
+        expenses: [
+          expense(101, 60, '2026-03-05', 'Example Software'),
+          expense(102, 100, '2026-03-05', 'Example Software'),
+        ],
+      },
+    );
+    expect(result.monthly[0]).toMatchObject({
+      amount: 60,
+      reviewRequired: true,
+      possibleExpenseIds: [101, 102],
+    });
+  });
+
+  it('compares net bank settlement amounts using the actual refund settlement', () => {
+    const result = analyze(
+      [
+        tx(1, '2026-03-05', 100, { currency: 'EUR', invoice_amount: 120, invoice_currency: 'USD' }),
+        tx(2, '2026-03-06', 55, {
+          currency: 'EUR',
+          invoice_amount: 60,
+          invoice_currency: 'USD',
+          sign_type: 'credit',
+          raw_data: '{"hold":false,"refund_of_external_id":"bank-1"}',
+        }),
+      ],
+      { expenses: [{ ...expense(101, 45, '2026-03-05', 'Example Software'), currency: 'EUR' }] },
+    );
+    expect(result.monthly[0]).toMatchObject({
+      amount: 60,
+      eurAmount: 45,
+      reviewRequired: true,
+      possibleExpenseIds: [101],
+    });
+  });
+
+  it('holds an explicitly referenced debit when a booked refund cannot be valued', () => {
+    const result = analyze([
+      tx(1, '2026-03-05', 1200000, {
+        currency: 'UZS',
+        invoice_amount: 100,
+        invoice_currency: 'USD',
+      }),
+      tx(2, '2026-03-06', 480000, {
+        currency: 'UZS',
+        sign_type: 'credit',
+        merchant: null,
+        raw_data: '{"hold":false,"refund_of_external_id":"bank-1"}',
+      }),
+    ]);
+    expect(result.monthly).toEqual([]);
+    expect(result.subscriptions).toEqual([]);
+    expect(result.diagnostics).toContainEqual({
+      code: 'unsupported_currency',
+      transactionIds: [2],
+    });
+    expect(result.diagnostics).toContainEqual({ code: 'ambiguous_refund', transactionIds: [2] });
+  });
+
+  it('holds an unresolved refund sharing an approved alias without joining raw recurrence scopes', () => {
+    const result = analyze(
+      [
+        tx(1, '2026-03-05', 30, {
+          merchant: 'Example purchase processing',
+          merchant_normalized: 'Approved Example',
+        }),
+        tx(2, '2026-03-06', 20, {
+          merchant: 'Example refund processing',
+          merchant_normalized: 'Approved Example',
+          sign_type: 'credit',
+        }),
+      ],
+      {
+        rates: [{ date: '2026-03-05', currency: 'EUR', usdPerUnit: 1, source: 'synthetic quote' }],
+      },
+    );
+    expect(result.monthly).toEqual([]);
+    expect(result.diagnostics).toContainEqual({ code: 'ambiguous_refund', transactionIds: [2] });
+  });
+
+  it('does not let a different connection approved alias block unrelated spending', () => {
+    const result = analyze(
+      [
+        tx(1, '2026-03-05', 30, {
+          merchant: 'Example purchase processing',
+          merchant_normalized: 'Approved Example',
+        }),
+        tx(2, '2026-03-06', 20, {
+          connection_id: 2,
+          merchant: 'Example refund processing',
+          merchant_normalized: 'Approved Example',
+          sign_type: 'credit',
+        }),
+      ],
+      {
+        accounts: [account, { ...account, id: 2, connection_id: 2 }],
+        rates: [{ date: '2026-03-05', currency: 'EUR', usdPerUnit: 1, source: 'synthetic quote' }],
+      },
+    );
+    expect(result.monthly[0]).toMatchObject({
+      transactionIds: [1],
+      amount: 30,
+      reviewRequired: false,
+    });
+  });
+});
+
+describe('explicit refund references with inverted stored calendar dates', () => {
+  it.each([
+    {
+      name: 'valued refund',
+      currency: 'USD',
+      amount: 40,
+      invoice_amount: null,
+      invoice_currency: null,
+      refundAmount: 15,
+    },
+    {
+      name: 'unvalued refund',
+      currency: 'UZS',
+      amount: 1200000,
+      invoice_amount: 40,
+      invoice_currency: 'USD',
+      refundAmount: 450000,
+    },
+  ])('holds the exact referenced debit for $name instead of losing the identity', ({
+    currency,
+    amount,
+    invoice_amount,
+    invoice_currency,
+    refundAmount,
+  }) => {
+    const result = analyze([
+      tx(1, '2026-03-06', amount, {
+        currency,
+        invoice_amount,
+        invoice_currency,
+        merchant: 'Example Software SUBSCRIPTION',
+      }),
+      tx(2, '2026-03-05', refundAmount, {
+        currency,
+        sign_type: 'credit',
+        merchant: null,
+        raw_data: '{"hold":false,"refund_of_external_id":"bank-1"}',
+      }),
+    ]);
+    expect(result.subscriptions).toEqual([]);
+    expect(result.monthly).toEqual([]);
+    expect(result.diagnostics).toContainEqual({ code: 'ambiguous_refund', transactionIds: [2] });
+  });
+});

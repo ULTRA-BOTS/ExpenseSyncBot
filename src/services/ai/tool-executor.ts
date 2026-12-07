@@ -481,13 +481,15 @@ async function executeDeleteExpenseSingle(
        LEFT JOIN bank_proposal_items p ON p.expense_id = e.id AND p.group_id = e.group_id
          AND p.status = 'recorded'
        WHERE e.group_id = ? AND e.id != ? AND e.date = ? AND e.category = ?
-         AND e.comment = ? AND e.amount = ? AND e.currency = ? AND e.eur_amount != ?`,
+         AND e.comment = ? AND ABS(e.amount - ?) <= ? AND e.currency = ? AND e.eur_amount != ?`,
       ctx.groupId,
       expenseId,
       expense.date,
       expense.category,
       expense.comment,
       expense.amount,
+      // Match the Sheets deletion matcher: amounts within half a minor unit share row identity.
+      0.5 / 10 ** getCurrencyPrecision(expense.currency),
       expense.currency,
       expense.eur_amount,
     );

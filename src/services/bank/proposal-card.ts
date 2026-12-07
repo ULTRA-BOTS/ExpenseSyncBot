@@ -21,6 +21,7 @@ export interface ProposalCardInput {
   reviewTransactionId?: number;
   reviewExpensePage?: number;
   seriesPage?: number;
+  sourcePage?: number;
 }
 export interface ProposalCard {
   text: string;
@@ -29,6 +30,7 @@ export interface ProposalCard {
 type Button = ProposalCard['reply_markup']['inline_keyboard'][number][number];
 export const BANK_PROPOSAL_MATCH_PAGE_SIZE = 3;
 export const BANK_PROPOSAL_SERIES_PAGE_SIZE = 3;
+export const BANK_PROPOSAL_SOURCE_PAGE_SIZE = 6;
 
 /** A possible link may expose only expenses belonging to this proposal's group. */
 export function bankProposalMatchingExpenses(
@@ -90,31 +92,39 @@ function sourceLine(tx: BankTransaction, matched: boolean): string {
   return `${matched ? '✓ ' : ''}${date} · ${refund ? '−' : ''}${amountText}${refund ? ' · возврат' : matched ? ' · уже учтено' : ''}`;
 }
 
-function sourceLines(item: BankProposalItem, transactions: BankTransaction[]): string[] {
+function sourceControls(input: ProposalCardInput, item: BankProposalItem) {
   const ids = new Set([
     ...item.payload.transactionIds,
     ...item.payload.matchedTransactionIds,
     ...(item.payload.refundTransactionIds ?? []),
   ]);
   const matched = new Set(item.payload.matchedTransactionIds);
-  const sources = transactions
+  const sources = input.transactions
     .filter((tx) => ids.has(tx.id))
     .sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
-  const visible = sources.length <= 8 ? sources : sources.slice(0, 6);
+  const lastPage = Math.max(0, Math.ceil(sources.length / BANK_PROPOSAL_SOURCE_PAGE_SIZE) - 1);
+  const page = Math.max(0, Math.min(input.sourcePage ?? 0, lastPage));
+  const start = page * BANK_PROPOSAL_SOURCE_PAGE_SIZE;
+  const visible = sources.slice(start, start + BANK_PROPOSAL_SOURCE_PAGE_SIZE);
   const lines = visible.map((tx) =>
     sourceLine(
       tx,
       matched.has(tx.id) || tx.matched_expense_id !== null || tx.matched_receipt_id !== null,
     ),
   );
-  if (sources.length > visible.length)
-    lines.push(`Ещё операций: ${sources.length - visible.length}`);
+  const buttons: Button[] = [];
+  if (lastPage > 0)
+    lines.unshift(`Операции ${start + 1}–${start + visible.length} из ${sources.length}`);
+  if (page > 0)
+    buttons.push({ text: '← Операции', callback_data: callback('source_page', item, page - 1) });
+  if (page < lastPage)
+    buttons.push({ text: 'Операции →', callback_data: callback('source_page', item, page + 1) });
   if (matched.size > 0 && !sources.some((tx) => matched.has(tx.id))) {
     lines.push(
       `✓ Уже учтено: ${matched.size} ${pluralize(matched.size, 'списание', 'списания', 'списаний')}`,
     );
   }
-  return lines;
+  return { lines, rows: buttons.length ? [buttons] : [] };
 }
 
 function navigation(items: BankProposalItem[], index: number): Button[] {
@@ -538,13 +548,14 @@ export function buildBankProposalCard(input: ProposalCardInput): ProposalCard {
     (expense) => expense.id === item.expense_id && expense.group_id === item.group_id,
   );
   const controls = cardControls(input, item);
+  const sources = sourceControls(input, item);
   const lines = [
     `<b>${cardTitle(payload)}</b>`,
     `<b>${escapeHtml(payload.merchantName.slice(0, 160))}</b> · ${index + 1} из ${input.items.length}`,
     ...accountLines(input, item),
     '',
     ...amountStatusLines(item, recordedExpense),
-    ...sourceLines(item, input.transactions),
+    ...sources.lines,
     ...scheduleLines(payload),
     ...(payload.reason ? ['', escapeHtml(payload.reason.slice(0, 650))] : []),
     ...pendingGuidance(item),
@@ -555,6 +566,7 @@ export function buildBankProposalCard(input: ProposalCardInput): ProposalCard {
     ...controls.lines,
   ];
   const nav = navigation(input.items, index);
+  controls.rows.push(...sources.rows);
   if (nav.length) controls.rows.push(nav);
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: controls.rows } };
 }

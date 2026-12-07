@@ -12,6 +12,13 @@ import { GroupRepository } from '../../database/repositories/group.repository';
 import { GroupSpreadsheetRepository } from '../../database/repositories/group-spreadsheet.repository';
 import { UserRepository } from '../../database/repositories/user.repository';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
+import { createMockLogger } from '../../test-utils/mocks/logger';
+
+const repairLogger = createMockLogger();
+mock.module('../../utils/logger.ts', () => ({
+  createLogger: () => repairLogger,
+  logger: repairLogger,
+}));
 
 // ── Mock googleapis at the network boundary ───────────────────────────────────
 
@@ -28,7 +35,7 @@ const mockSpreadsheetsCreate = mock(
   }),
 );
 const mockSpreadsheetsBatchUpdate = mock(
-  async (_args: unknown): Promise<{ data: Record<string, never> }> => ({ data: {} }),
+  async (_args: unknown): Promise<{ data: Record<string, unknown> }> => ({ data: {} }),
 );
 const mockValuesGet = mock(
   async (_args: unknown): Promise<ValuesGetResponse> => ({ data: { values: [[]] } }),
@@ -114,6 +121,8 @@ afterAll(() => {
 
 beforeEach(() => {
   clearTestDb(db);
+  repairLogger.warn.mockClear();
+  repairLogger.error.mockClear();
 
   // Reset all googleapis mocks to default OK behavior.
   mockSpreadsheetsGet.mockReset().mockResolvedValue({ data: {} });
@@ -622,3 +631,86 @@ for (const lostYear of [2025, 2026]) {
     expect(expenses.findByGroupId(group.id, 100)).toHaveLength(2);
   });
 }
+
+test('concurrent replacements atomically keep the winning sheet mapping and bank pins together', async () => {
+  const seeded = seedGroupWithSpreadsheets({
+    telegramId: -994,
+    spreadsheets: [{ year: 2026, id: 'RACE-OLD' }],
+  });
+  if (!seeded.group) throw new Error('Missing synthetic group');
+  const group = seeded.group;
+  const expense = expenses.create({
+    group_id: group.id,
+    user_id: seeded.userId,
+    date: '2026-11-30',
+    category: 'Tools',
+    comment: 'Concurrent repair bank expense',
+    amount: 18,
+    currency: 'EUR',
+    eur_amount: 18,
+  });
+  const batch = Number(
+    db
+      .query("INSERT INTO bank_proposal_batches(group_id,period_key) VALUES(?,'repair-race')")
+      .run(group.id).lastInsertRowid,
+  );
+  const proposalId = Number(
+    db
+      .query(`INSERT INTO bank_proposal_items
+    (group_id,batch_id,candidate_key,merchant_key,payload_json,source_hash,status,expense_id,sheet_state,sheet_spreadsheet_id)
+    VALUES(?,?,'repair-race','synthetic','{}','synthetic','recorded',?,'synced','RACE-OLD')`)
+      .run(group.id, batch, expense.id).lastInsertRowid,
+  );
+  mockSpreadsheetsGet.mockImplementation(async ({ spreadsheetId }) => {
+    if (spreadsheetId === 'RACE-OLD') throw makeNotFoundError(spreadsheetId);
+    return { data: {} };
+  });
+  mockSpreadsheetsBatchUpdate.mockResolvedValue({
+    data: { replies: [{ addSheet: { properties: { sheetId: 1 } } }] },
+  });
+  let created = 0;
+  mockSpreadsheetsCreate.mockImplementation(async () => {
+    const id = `RACE-NEW-${++created}`;
+    return { data: { spreadsheetId: id, spreadsheetUrl: `https://example.test/${id}` } };
+  });
+  mockValuesGet.mockResolvedValue({ data: { values: [DEFAULT_HEADERS] } });
+  let releaseCopies: (() => void) | undefined;
+  const bothCopied = new Promise<void>((resolve) => {
+    releaseCopies = resolve;
+  });
+  let copied = 0;
+  mockValuesAppend.mockImplementation(async () => {
+    copied++;
+    if (copied === 2) releaseCopies?.();
+    await bothCopied;
+    return { data: { updates: { updatedRange: 'Expenses!A2:G2', updatedRows: 1 } } };
+  });
+  const outcomes = await Promise.allSettled([
+    auditAndRepairSpreadsheets(group),
+    auditAndRepairSpreadsheets(group),
+  ]);
+  expect(outcomes.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+  expect(outcomes.filter((result) => result.status === 'rejected')).toHaveLength(1);
+  const loser = outcomes.find((result) => result.status === 'rejected');
+  if (loser?.status !== 'rejected') throw new Error('Missing superseded replacement');
+  expect(loser.reason).toEqual(
+    new Error('Spreadsheet replacement was superseded by another repair'),
+  );
+  const winner = outcomes.find((result) => result.status === 'fulfilled');
+  if (winner?.status !== 'fulfilled') throw new Error('Missing winning replacement');
+  const winningId = winner.value.recreated[0]?.newSpreadsheetId;
+  if (!winningId) throw new Error('Winning replacement has no spreadsheet ID');
+  expect(groupSpreadsheets.getByYear(group.id, 2026)).toBe(winningId);
+  expect(groups.findById(group.id)?.spreadsheet_id).toBe(winningId);
+  expect(
+    db
+      .query<{ sheet_spreadsheet_id: string; expense_id: number; sheet_state: string }, [number]>(
+        'SELECT sheet_spreadsheet_id,expense_id,sheet_state FROM bank_proposal_items WHERE id=?',
+      )
+      .get(proposalId),
+  ).toEqual({ sheet_spreadsheet_id: winningId, expense_id: expense.id, sheet_state: 'synced' });
+  expect(expenses.findByGroupId(group.id, 100)).toHaveLength(1);
+  expect(expenses.findById(expense.id)?.eur_amount).toBe(18);
+  expect(repairLogger.warn).toHaveBeenCalledTimes(2);
+  expect(repairLogger.error).not.toHaveBeenCalled();
+});

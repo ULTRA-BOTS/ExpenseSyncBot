@@ -568,7 +568,6 @@ function editedBankCandidates(
     (candidate) =>
       run.proposalIds.has(candidate.id) &&
       !run.protectedIds.has(candidate.id) &&
-      candidate.currency === parsed.currency &&
       possibleNativeEdit(candidate, row, parsed),
   );
 }
@@ -783,6 +782,8 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
     },
     unmatchedSheetRows,
   );
+  // An unparsed row may be an edited bank expense, so absence from parsed rows is not deletion evidence.
+  if (errors.length > 0) for (const id of proposalIds) deletionProtectedIds.add(id);
   deleteOrphanedExpenses(dbPool, exactMatched, result, deletionProtectedIds, proposalIds, groupId);
 
   logger.info(
@@ -1183,7 +1184,7 @@ function clearOrdinaryRollbackExpenses(groupId: number, proposalIds: Set<number>
   }
 }
 
-function restoreExpenseSnapshot(context: ExpenseRollback, expense: ExpenseSnapshot): void {
+function restoreExpenseSnapshot(context: ExpenseRollback, expense: ExpenseSnapshot): boolean {
   const { groupId, plan, protectedIds, proposalIds } = context;
   if (expense.group_id !== groupId) throw new Error('Snapshot belongs to another group');
   const archivedCurrent = plan
@@ -1191,7 +1192,7 @@ function restoreExpenseSnapshot(context: ExpenseRollback, expense: ExpenseSnapsh
     ?.find((entry) => entry.currentExpenseId !== null)?.currentExpenseId;
   const currentId =
     archivedCurrent ?? (proposalIds.has(expense.expense_id) ? expense.expense_id : null);
-  if (currentId !== null && protectedIds.has(currentId)) return;
+  if (currentId !== null && protectedIds.has(currentId)) return false;
   const data = {
     group_id: expense.group_id,
     user_id: expense.user_id,
@@ -1209,6 +1210,15 @@ function restoreExpenseSnapshot(context: ExpenseRollback, expense: ExpenseSnapsh
     restoredId = currentId;
   } else restoredId = database.expenses.create(data).id;
   restoreBankProposalRollback(plan, expense.expense_id, groupId, restoredId);
+  return true;
+}
+
+function formatRollbackResult(restored: number, retained: number, budgetCount: number): string {
+  const result = `Восстановлено ${restored} ${pluralize(restored, 'расход', 'расхода', 'расходов')} и ${budgetCount} ${pluralize(budgetCount, 'бюджет', 'бюджета', 'бюджетов')}.`;
+  if (retained === 0) return `✅ Откат завершён! ${result}`;
+  return `⚠️ Откат выполнен частично.
+${result}
+⏳ Ожидают сверки с таблицей: ${retained} ${pluralize(retained, 'расход', 'расхода', 'расходов')}.`;
 }
 
 /**
@@ -1235,13 +1245,16 @@ async function handleSyncRollback(groupId: number): Promise<void> {
     const expenses = database.syncSnapshots.getExpenseSnapshots(latest.snapshotId);
     const budgets = database.syncSnapshots.getBudgetSnapshots(latest.snapshotId);
 
-    database.transaction(() => {
+    const restored = database.transaction(() => {
       const plan = prepareBankProposalRollback(groupId, expenses);
       const protectedIds = protectedBankProposalExpenseIds(groupId);
       const proposalIds = bankProposalExpenseIds(groupId);
       clearOrdinaryRollbackExpenses(groupId, proposalIds);
       const rollback = { groupId, plan, protectedIds, proposalIds };
-      for (const expense of expenses) restoreExpenseSnapshot(rollback, expense);
+      let restoredCount = 0;
+      for (const expense of expenses) {
+        if (restoreExpenseSnapshot(rollback, expense)) restoredCount++;
+      }
 
       const mgr = getBudgetManager();
       for (const budget of budgets) {
@@ -1253,14 +1266,14 @@ async function handleSyncRollback(groupId: number): Promise<void> {
           currency: budget.currency as CurrencyCode,
         });
       }
+      return restoredCount;
     });
 
-    await sendMessage(
-      `✅ Откат завершён! Восстановлено ${expenses.length} ${pluralize(expenses.length, 'расход', 'расхода', 'расходов')} и ${budgets.length} ${pluralize(budgets.length, 'бюджет', 'бюджета', 'бюджетов')}.`,
-    );
+    const retained = expenses.length - restored;
+    await sendMessage(formatRollbackResult(restored, retained, budgets.length));
 
     logger.info(
-      `[SYNC] Rollback complete for group ${groupId}: ${expenses.length} expenses, ${budgets.length} budgets restored`,
+      `[SYNC] Rollback finished for group ${groupId}: ${restored} expenses, ${budgets.length} budgets restored; ${retained} expenses retained for reconciliation`,
     );
   } catch (error) {
     logger.error({ err: error }, '[SYNC] Rollback failed');

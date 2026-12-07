@@ -78,6 +78,37 @@ function request(action: string, id: number, revision: number, extras: number[] 
   };
 }
 
+test('source-page navigation is scoped, bounded and cannot write an expense', async () => {
+  for (let id = 3; id <= 9; id++) {
+    raw
+      .query(`INSERT INTO bank_transactions(id,connection_id,external_id,date,amount,currency,merchant,raw_data)
+      VALUES(?,1,?,'2026-11-20',1,'USD','Example','{"hold":false}')`)
+      .run(id, `source-${id}`);
+  }
+  current = { ...current, transactionIds: [1, 2, 3, 4, 5, 6, 7, 8, 9] };
+  const item = prepare();
+  await handleBankProposalCallback(request('source_page', item.id, item.revision, [1]));
+  expect(refreshCard).toHaveBeenCalledWith(
+    item.id,
+    expect.anything(),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    1,
+  );
+  const before = database.bankProposals.find(item.id, 1);
+  refreshCard.mockClear();
+  const forged = request('source_page', item.id, item.revision, [1]);
+  await handleBankProposalCallback({ ...forged, messageId: 901 });
+  await handleBankProposalCallback({ ...forged, chatId: -1002 });
+  await handleBankProposalCallback(request('source_page', item.id, item.revision, [2]));
+  await handleBankProposalCallback(request('source_page', item.id, item.revision, [-1]));
+  expect(refreshCard).not.toHaveBeenCalled();
+  expect(database.expenses.findByGroupId(1)).toEqual([]);
+  expect(database.bankProposals.find(item.id, 1)).toEqual(before);
+});
+
 test('one Record click saves dated components and a repeat cannot create another expense', async () => {
   const item = prepare();
   const req = request('record', item.id, item.revision);
@@ -297,6 +328,7 @@ test('match pagination preserves source scope and makes a fourth candidate linka
       undefined,
       1,
       page,
+      undefined,
       undefined,
     );
   }

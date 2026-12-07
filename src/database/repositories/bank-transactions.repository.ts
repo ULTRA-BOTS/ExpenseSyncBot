@@ -66,6 +66,12 @@ function refreshTransferEvidence(
   previous: OwnAccountTransfer,
   incoming: OwnAccountTransfer,
 ): OwnAccountTransfer {
+  if (
+    previous.kind === incoming.kind &&
+    previous.purchaseMovementId === incoming.purchaseMovementId &&
+    previous.classificationReason === incoming.classificationReason
+  )
+    return previous;
   if (hasContraryTransferEvidence(previous)) return previous;
   if (previous.kind === 'card_conversion') {
     if (
@@ -155,7 +161,9 @@ function incomingEvidenceFields(current: BankTransaction, data: CreateBankTransa
     invoice_amount: data.invoice_amount ?? null,
     invoice_currency: data.invoice_currency ?? null,
     merchant: data.merchant ?? null,
-    merchant_normalized: data.merchant_normalized ?? current.merchant_normalized,
+    merchant_normalized:
+      data.merchant_normalized ??
+      ((data.merchant ?? null) === current.merchant ? current.merchant_normalized : null),
     mcc: data.mcc ?? null,
   };
 }
@@ -245,7 +253,10 @@ export class BankTransactionsRepository {
     const merged =
       this.db
         .query<{ raw: string }, [string, string, string, string]>(
-          'SELECT CASE WHEN json_valid(?) AND json_valid(?) THEN json_patch(?, ?) ELSE ?1 END AS raw',
+          `SELECT CASE WHEN ?1 = ?2 THEN ?1
+          WHEN json_valid(?1) AND json_valid(?2) THEN
+            json_patch(json_remove(?3, '$.invoice_sum', '$.invoice_currency'), ?4)
+          ELSE ?1 END AS raw`,
         )
         .get(data.raw_data, current.raw_data, current.raw_data, data.raw_data)?.raw ??
       data.raw_data;

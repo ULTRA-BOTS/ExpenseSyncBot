@@ -126,6 +126,8 @@ export interface BankProposalInput {
   connectionTopics?: { connectionId: number; topicId: number | null }[];
   asOf: string;
   month: string;
+  /** Calendar used by asOf and user-observed payment feedback; legacy replays default to UTC. */
+  timezone?: string;
   displayCurrency: CurrencyCode;
   rates?: BankFxObservation[];
   settlementEvidence?: BankSettlementEvidence[];

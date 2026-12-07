@@ -48,7 +48,7 @@ function settlementEvidence(transactions: BankTransaction[]): BankSettlementEvid
       if(!parsed.success) continue;
       const transfer=parsed.data.own_transfer;
       result.push({connectionId:tx.connection_id,externalId:transfer.purchaseMovementId,
-        currency:transfer.from.currency,amount:transfer.from.amount,date:transfer.date,source:'bank-linked-card-conversion'});
+        currency:transfer.from.currency,amount:transfer.from.amount,date:tx.date,source:'bank-linked-card-conversion'});
     } catch { /* Invalid optional metadata is counted separately. */ }
   }
   return result;
@@ -161,7 +161,7 @@ export function inspectBankProposalDatabase(db: Database, now=new Date(), compar
         ? db.query<BankFxObservation,[]>('SELECT rate_date AS date,currency,usd_per_unit AS usdPerUnit,source FROM bank_fx_rates').all()
         : [];
       const input: BankProposalInput={transactions,accounts,expenses,receiptIds,connectionTopics,
-        asOf,month,displayCurrency:group.default_currency,rates,settlementEvidence:settlementEvidence(transactions),
+        asOf,month,timezone:settings?.timezone??'Europe/Belgrade',displayCurrency:group.default_currency,rates,settlementEvidence:settlementEvidence(transactions),
         confirmedSeries:tables.has('bank_subscription_series')?repo.confirmedSeries(group.id):[],
         paymentFeedback:tables.has('bank_payment_feedback')?repo.paymentFeedback(group.id):[],
         reconciliationHints:tables.has('bank_reconciliation_hints')?repo.reconciliationHints(group.id):[]};

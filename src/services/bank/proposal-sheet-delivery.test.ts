@@ -11,6 +11,10 @@ import type { ExpenseRowData, GoogleConn, SheetRow } from '../google/sheets';
 const logger = createMockLogger();
 mock.module('../../utils/logger.ts', () => ({ createLogger: () => logger, logger }));
 let rowsBySheet = new Map<string, SheetRow[]>();
+let errorsBySheet = new Map<
+  string,
+  { row: number; date: string; category: string; currencies: string[] }[]
+>();
 let failRead = false;
 let onRead: (() => Promise<void>) | null = null;
 const reads = mock(async (_conn: GoogleConn, sheetId: string) => {
@@ -19,7 +23,7 @@ const reads = mock(async (_conn: GoogleConn, sheetId: string) => {
   const hook = onRead;
   onRead = null;
   if (hook) await hook();
-  return { expenses, errors: [], eurMismatches: [] };
+  return { expenses, errors: errorsBySheet.get(sheetId) ?? [], eurMismatches: [] };
 });
 mock.module('../google/sheets', () => ({
   readExpensesFromSheet: reads,
@@ -81,6 +85,9 @@ afterAll(() => db.close());
 beforeEach(() => {
   clearTestDb(db);
   rowsBySheet = new Map();
+  errorsBySheet = new Map();
+  logger.error.mockClear();
+  logger.warn.mockClear();
   failRead = false;
   onRead = null;
   failAfterAppend = false;
@@ -1240,4 +1247,75 @@ test('sync reports a retained unknown bank expense instead of claiming an empty 
   expect(text).toContain('Ожидают сверки с таблицей: 1');
   expect(text).not.toContain('Всего в БД: 0');
   expect(service.expenses.findById(expense.id)?.id).toBe(expense.id);
+});
+
+test('a synced currency-only edit preserves expense identity and bank ownership', async () => {
+  const { groupId, id, expense } = seed('synced');
+  rowsBySheet.set('CURRENT', [{ ...sheetRow(expense), amounts: { EUR: 20 }, eurAmount: 20 }]);
+  const result = await syncExpenses(groupId);
+  expect(result.added).toEqual([]);
+  expect(result.deleted).toEqual([]);
+  expect(result.updated).toHaveLength(1);
+  expect(service.expenses.findByGroupId(groupId, 100)).toHaveLength(1);
+  expect(service.expenses.findById(expense.id)).toMatchObject({
+    currency: 'EUR',
+    amount: 20,
+    eur_amount: 20,
+  });
+  expect(delivery(id)).toMatchObject({ expense_id: expense.id, sheet_state: 'synced' });
+  expect(bankLink()).toBe(expense.id);
+  expect((await syncExpenses(groupId)).unchanged).toBe(1);
+  expect(logger.error).not.toHaveBeenCalled();
+  expect(logger.warn).not.toHaveBeenCalled();
+});
+
+for (const errorDate of ['2026-11-30', '2026-12-01']) {
+  test(`an unparsed sheet row dated ${errorDate} cannot retire a synced bank expense`, async () => {
+    const { groupId, id, expense } = seed('synced');
+    errorsBySheet.set('CURRENT', [
+      { row: 2, date: errorDate, category: 'Tools', currencies: ['USD', 'EUR'] },
+    ]);
+    const result = await syncExpenses(groupId);
+    expect(result.deleted).toEqual([]);
+    expect(result.retainedBank).toEqual([expense]);
+    expect(service.expenses.findById(expense.id)).toMatchObject({ amount: 20, eur_amount: 18 });
+    expect(delivery(id)).toMatchObject({ expense_id: expense.id, sheet_state: 'synced' });
+    expect(bankLink()).toBe(expense.id);
+    expect(db.query('SELECT status FROM bank_transactions').get()).toEqual({ status: 'confirmed' });
+    errorsBySheet.clear();
+    rowsBySheet.set('CURRENT', [sheetRow(expense)]);
+    const fixed = await syncExpenses(groupId);
+    expect(fixed.unchanged).toBe(1);
+    expect(fixed.deleted).toEqual([]);
+    expect(fixed.retainedBank).toEqual([]);
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+}
+
+test('rollback reports protected expenses as retained instead of restored', async () => {
+  const { groupId, id, expense } = seed('synced');
+  rowsBySheet.set('CURRENT', [{ ...sheetRow(expense), amounts: { USD: 25 }, eurAmount: 22.5 }]);
+  await syncExpenses(groupId);
+  expect(service.expenses.findById(expense.id)?.amount).toBe(25);
+  rowsBySheet.set('CURRENT', []);
+  failAfterAppend = true;
+  await recoverBankProposalSheetDelivery(groupId);
+  expect(delivery(id)?.sheet_state).toBe('unknown');
+  sendMessage.mockClear();
+  await handleSyncCommand({ text: '/sync rollback' } as Ctx['Command'], connectedGroup(groupId));
+  expect(service.expenses.findById(expense.id)).toMatchObject({ amount: 25, eur_amount: 22.5 });
+  expect(service.expenses.findByGroupId(groupId, 100)).toHaveLength(1);
+  expect(bankLink()).toBe(expense.id);
+  const completion = sendMessage.mock.calls.at(-1)?.[0];
+  expect(completion).toContain('Откат выполнен частично');
+  expect(completion).toContain('Восстановлено 0 расходов');
+  expect(completion).toContain('Ожидают сверки с таблицей: 1');
+  expect(completion).not.toContain('Восстановлено 1 расход');
+  expect(logger.error).not.toHaveBeenCalled();
+  expect(logger.warn).toHaveBeenCalledTimes(1);
+  expect(logger.warn).toHaveBeenCalledWith(
+    { groupId, proposalId: id, reason: 'append_uncertain' },
+    'Bank proposal remains committed locally; sheet delivery requires reconciliation',
+  );
 });

@@ -13,6 +13,44 @@ const manual: BankPaymentFeedback = {
   observedAt: '2026-01-04T10:00:00Z',
   purpose: 'manual',
 };
+
+test.each([
+  ['America/Los_Angeles', '2026-03-04T02:00:00Z', '2026-03-03', true],
+  ['Asia/Tokyo', '2026-03-03T15:30:00Z', '2026-03-03', false],
+] as const)('purpose observation follows the %s calendar at a UTC day boundary', (timezone, observedAt, asOf, visible) => {
+  const feedback = {
+    ...manual,
+    merchantKey: 'example software',
+    sourceDate: '2026-03-03',
+    observedAt,
+  };
+  const result = analyze([tx(1, '2026-03-03', 20)], {
+    asOf,
+    month: '2026-03',
+    timezone,
+    paymentFeedback: [feedback],
+  });
+  expect(result.subscriptions.some((item) => item.kind === 'manual_payment')).toBe(visible);
+});
+
+test('a scoped top-up answer can apply from the next local day after UTC midnight', () => {
+  const result = analyze([tx(1, '2026-03-03', 20), tx(2, '2026-03-04', 30)], {
+    asOf: '2026-03-04',
+    month: '2026-03',
+    timezone: 'America/Los_Angeles',
+    paymentFeedback: [
+      {
+        ...manual,
+        merchantKey: 'example software',
+        sourceDate: '2026-03-03',
+        observedAt: '2026-03-04T02:00:00Z',
+      },
+    ],
+  });
+  expect(result.subscriptions.find((item) => item.transactionIds.includes(2))?.kind).toBe(
+    'manual_payment',
+  );
+});
 test('explicit manual top-ups remain expenses without being learned as subscription schedules', () => {
   const transactions = [
     tx(1, '2026-01-03', 12, { merchant: 'Mobile Topup', mcc: 4814 }),

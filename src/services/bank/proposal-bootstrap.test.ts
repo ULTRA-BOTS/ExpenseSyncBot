@@ -2,10 +2,11 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import type { OwnAccountTransfer } from '../../database/types';
+import type { BankTransaction, OwnAccountTransfer } from '../../database/types';
 import { createTestDb } from '../../test-utils/db';
 import { createMockLogger } from '../../test-utils/mocks/logger';
 import { bootstrapBankProposals } from './proposal-bootstrap';
+import { bankOriginalAmount } from './subscription-data';
 
 const log = createMockLogger();
 mock.module('../../utils/logger', () => ({ createLogger: () => log, logger: log }));
@@ -830,4 +831,164 @@ test('an import-time credit correction rolls back earlier evidence instead of de
   expect(bootstrapBankProposals(db, reviewed).newTransactions).toBe(2);
   expect(() => bootstrapBankProposals(db, reviewed, true)).toThrow('existing transfer credit');
   expect(snapshotHash(db)).toBe(original);
+});
+
+test.each([
+  'columns',
+  'raw',
+] as const)('complete raw invoice evidence rejects a contradictory %s archive pair', (level) => {
+  seedUnlinkedSource('debit');
+  db.exec(
+    `UPDATE bank_transactions SET raw_data='{"hold":false,"invoice_sum":3000,"invoice_currency":"RSD"}' WHERE id=8`,
+  );
+  const reviewed = input();
+  const rows = reviewed.transactions.map((tx) =>
+    level === 'columns'
+      ? { ...tx, invoice_amount: 99, invoice_currency: 'EUR' }
+      : { ...tx, raw_data: '{"hold":false,"invoice_sum":99,"invoice_currency":"EUR"}' },
+  );
+  expectPreviewAndApplyBlocked(
+    { ...reviewed, transactions: rows },
+    'Reviewed bank evidence conflicts with an existing transaction',
+  );
+});
+
+test('an incomplete archive preserves an existing complete raw invoice as one pair', () => {
+  seedUnlinkedSource('debit');
+  db.exec(
+    `UPDATE bank_transactions SET raw_data='{"hold":false,"invoice_sum":3000,"invoice_currency":"RSD"}' WHERE id=8`,
+  );
+  const reviewed = input();
+  bootstrapBankProposals(
+    db,
+    {
+      ...reviewed,
+      transactions: reviewed.transactions.map((tx) => ({
+        ...tx,
+        invoice_amount: 99,
+        invoice_currency: null,
+      })),
+    },
+    true,
+  );
+  const stored = db.query<BankTransaction, []>('SELECT * FROM bank_transactions WHERE id=8').get();
+  if (!stored) throw new Error('Missing synthetic retained source');
+  expect(bankOriginalAmount(stored)).toEqual({ amount: 3000, currency: 'RSD' });
+});
+
+test.each([
+  false,
+  true,
+])('transfer counterpart identity is exclusive across the complete batch, reverse=%s', (reverse) => {
+  const reviewed = transferInput();
+  const row = {
+    ...input().transactions[0],
+    external_id: 'credit-source',
+    account_id: 'other-card',
+  };
+  const transactions = [...reviewed.transactions, row];
+  if (reverse) transactions.reverse();
+  expectPreviewAndApplyBlocked({ ...reviewed, transactions }, 'transfer counterpart');
+});
+
+test.each([
+  false,
+  true,
+])('two transfers cannot claim one credit identity, reverse=%s', (reverse) => {
+  const reviewed = transferInput(),
+    first = reviewed.transactions[0];
+  if (!first) throw new Error('Missing synthetic transfer');
+  const raw = JSON.parse(first.raw_data);
+  raw.own_transfer.from.externalId = 'second-debit';
+  const second = { ...first, external_id: 'second-debit', raw_data: JSON.stringify(raw) };
+  const transactions = [first, second];
+  if (reverse) transactions.reverse();
+  expectPreviewAndApplyBlocked({ ...reviewed, transactions }, 'transfer counterpart');
+});
+
+test.each([
+  '2026-02-30',
+  '2026-02-31',
+  '2026-04-31',
+  '2026-13-01',
+])('impossible source calendar %s fails preview and apply without mutation', (invalidDate) => {
+  const reviewed = input();
+  expectPreviewAndApplyBlocked(
+    {
+      ...reviewed,
+      historyFrom: '2026-01-01',
+      transactions: reviewed.transactions.map((tx) => ({ ...tx, date: invalidDate })),
+    },
+    'Bootstrap JSON does not match',
+  );
+});
+
+test('unknown original invoice currency remains exact bank metadata while valuation uses known settlement', () => {
+  const reviewed = input();
+  const original = {
+    ...reviewed,
+    transactions: reviewed.transactions.map((tx) => ({
+      ...tx,
+      invoice_amount: 50000,
+      invoice_currency: 'UZS',
+      raw_data: '{"hold":false,"invoice_sum":50000,"invoice_currency":"UZS"}',
+    })),
+  };
+  expect(bootstrapBankProposals(db, original)).toMatchObject({ newTransactions: 1 });
+  bootstrapBankProposals(db, original, true);
+  const stored = db.query<BankTransaction, []>('SELECT * FROM bank_transactions').get();
+  if (!stored) throw new Error('Missing synthetic imported source');
+  expect(stored).toMatchObject({
+    invoice_amount: 50000,
+    invoice_currency: 'UZS',
+    amount: 20,
+    currency: 'USD',
+  });
+  expect(bankOriginalAmount(stored)).toEqual({ amount: 20, currency: 'USD' });
+  expect(bootstrapBankProposals(db, original, true)).toMatchObject({ newTransactions: 0 });
+  expect(db.query('SELECT count(*) AS n FROM expenses').get()).toEqual({ n: 0 });
+});
+
+test('reapplying an identical canonical invoice snapshot preserves every stored source byte', () => {
+  const reviewed = input();
+  const raw = JSON.stringify({
+    invoice_sum: 26,
+    invoice_currency: 'EUR',
+    hold: false,
+    description: null,
+    bank_note: 'synthetic',
+  });
+  const snapshot = {
+    ...reviewed,
+    transactions: reviewed.transactions.map((tx) => ({
+      ...tx,
+      invoice_amount: 26,
+      invoice_currency: 'EUR',
+      raw_data: raw,
+    })),
+  };
+  expect(bootstrapBankProposals(db, snapshot, true)).toMatchObject({ newTransactions: 1 });
+  const first = db.query('SELECT * FROM bank_transactions ORDER BY id').all();
+  expect(bootstrapBankProposals(db, snapshot)).toMatchObject({ newTransactions: 0 });
+  expect(db.query('SELECT * FROM bank_transactions ORDER BY id').all()).toEqual(first);
+  expect(bootstrapBankProposals(db, snapshot, true)).toMatchObject({ newTransactions: 0 });
+  expect(db.query('SELECT * FROM bank_transactions ORDER BY id').all()).toEqual(first);
+  expect(db.query('SELECT count(*) AS n FROM expenses').get()).toEqual({ n: 0 });
+});
+
+test.each([
+  'transfer',
+  'currency_exchange',
+] as const)('reapplying identical %s metadata preserves the complete stored transfer row', (kind) => {
+  const reviewed = transferInput(),
+    row = reviewed.transactions[0];
+  if (!row) throw new Error('Missing synthetic transfer');
+  const metadata = JSON.parse(row.raw_data);
+  metadata.own_transfer.kind = kind;
+  row.raw_data = JSON.stringify(metadata);
+  bootstrapBankProposals(db, reviewed, true);
+  const first = db.query('SELECT * FROM bank_transactions ORDER BY id').all();
+  expect(bootstrapBankProposals(db, reviewed, true)).toMatchObject({ newTransactions: 0 });
+  expect(db.query('SELECT * FROM bank_transactions ORDER BY id').all()).toEqual(first);
+  expect(db.query('SELECT count(*) AS n FROM expenses').get()).toEqual({ n: 0 });
 });

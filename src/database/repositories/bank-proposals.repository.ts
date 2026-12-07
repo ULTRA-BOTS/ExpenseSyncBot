@@ -618,6 +618,8 @@ export class BankProposalsRepository {
     const previous = this.confirmedSeries(item.group_id).find(
       (series) => series.key === identity.key,
     );
+    // A late answer confirms this old payment's purpose, not a rollback of newer billing evidence.
+    if (previous && previous.lastTransactionDate > payload.date) return true;
     const intervalMonths = isNew
       ? null
       : (previous?.intervalMonths ?? payload.intervalMonths ?? null);

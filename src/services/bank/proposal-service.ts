@@ -67,7 +67,8 @@ function settlementFacts(transactions: BankTransaction[]): BankSettlementEvidenc
       externalId: transfer.purchaseMovementId,
       currency: transfer.from.currency,
       amount: transfer.from.amount,
-      date: transfer.date,
+      // Sync has already normalized this row to the bank's calendar day.
+      date: tx.date,
       source: 'bank-linked-card-conversion',
     });
   }
@@ -89,6 +90,7 @@ function readBankProposalInput(group: Group, month: string, now = new Date()): B
     accounts: database.bankAccounts.findByGroupId(group.id),
     expenses: database.expenses.findByGroupId(group.id, 100000),
     asOf: calendarDate(now, settings?.timezone ?? 'Europe/Belgrade'),
+    timezone: settings?.timezone ?? 'Europe/Belgrade',
     month,
     displayCurrency: group.default_currency,
     rates,
@@ -202,6 +204,7 @@ export function bankProposalCard(
   reviewTransactionId?: number,
   reviewExpensePage?: number,
   seriesPage?: number,
+  sourcePage?: number,
 ) {
   const item = database.bankProposals.find(itemId, group.id);
   const items = item ? database.bankProposals.list(item.batch_id, group.id) : [];
@@ -221,6 +224,7 @@ export function bankProposalCard(
     ...(reviewTransactionId === undefined ? {} : { reviewTransactionId }),
     ...(reviewExpensePage === undefined ? {} : { reviewExpensePage }),
     ...(seriesPage === undefined ? {} : { seriesPage }),
+    ...(sourcePage === undefined ? {} : { sourcePage }),
     ...(categoryPage === undefined ? {} : { categoryPage }),
   });
 }
@@ -242,6 +246,7 @@ export async function refreshBankProposalCard(
   reviewTransactionId?: number,
   reviewExpensePage?: number,
   seriesPage?: number,
+  sourcePage?: number,
 ): Promise<void> {
   const existing = database.bankProposals.find(itemId, group.id);
   if (!existing) return;
@@ -278,6 +283,7 @@ export async function refreshBankProposalCard(
     reviewTransactionId,
     reviewExpensePage,
     seriesPage,
+    sourcePage,
   );
 }
 
@@ -289,6 +295,7 @@ async function renderBoundCard(
   reviewTransactionId?: number,
   reviewExpensePage?: number,
   seriesPage?: number,
+  sourcePage?: number,
 ): Promise<void> {
   const messageId = batch.telegram_message_id;
   if (!messageId) return;
@@ -301,6 +308,7 @@ async function renderBoundCard(
     reviewTransactionId,
     reviewExpensePage,
     seriesPage,
+    sourcePage,
   );
   const hash = createHash('sha256').update(JSON.stringify(card)).digest('hex');
   if (hash === batch.render_hash && batch.current_item_id === itemId) return;

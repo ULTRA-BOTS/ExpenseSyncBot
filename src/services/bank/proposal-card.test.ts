@@ -45,6 +45,60 @@ const categories = [1, 2, 3, 4].map((id) => ({
   created_at: '',
 })) as Category[];
 
+test('every monthly debit, refund and matched source is reachable through compact pages', () => {
+  const current = item();
+  current.payload = {
+    ...current.payload,
+    transactionIds: [1, 2, 3, 4, 5, 6, 7],
+    matchedTransactionIds: [8],
+    refundTransactionIds: [9],
+  };
+  const transactions = Array.from({ length: 9 }, (_, index) =>
+    makeBankTransaction({
+      id: index + 1,
+      date: `2026-11-${String(index + 1).padStart(2, '0')}`,
+      amount: index + 11,
+      currency: 'USD',
+      sign_type: index === 8 ? 'credit' : 'debit',
+    }),
+  );
+  const input = {
+    items: [current],
+    itemId: 1,
+    categories,
+    transactions,
+    displayCurrency: 'USD' as const,
+  };
+  const first = buildBankProposalCard(input);
+  const last = buildBankProposalCard({ ...input, sourcePage: 1 });
+  expect(first.text).toContain('Операции 1–6 из 9');
+  expect(last.text).toContain('Операции 7–9 из 9');
+  expect(first.text).not.toContain('07.11');
+  expect(last.text).toContain('07.11');
+  expect(last.text).toContain('✓ 08.11');
+  expect(last.text).toContain('09.11');
+  expect(last.text).toContain('возврат');
+  expect(first.reply_markup.inline_keyboard.flat()).toContainEqual({
+    text: 'Операции →',
+    callback_data: 'bank_proposal:source_page:1:4:1',
+  });
+  expect(last.reply_markup.inline_keyboard.flat()).toContainEqual({
+    text: '← Операции',
+    callback_data: 'bank_proposal:source_page:1:4:0',
+  });
+  for (const card of [first, last]) {
+    expect(card.text).toContain('35');
+    expect(
+      card.reply_markup.inline_keyboard
+        .flat()
+        .filter((button) => button.callback_data.includes(':source_page:')).length,
+    ).toBeLessThanOrEqual(2);
+    expect(card.text.length).toBeLessThan(4096);
+    for (const button of card.reply_markup.inline_keyboard.flat())
+      expect(Buffer.byteLength(button.callback_data)).toBeLessThanOrEqual(64);
+  }
+});
+
 test('monthly card shows the amount to record, position and remaining total without aggregation jargon', () => {
   const current = item();
   const card = buildBankProposalCard({

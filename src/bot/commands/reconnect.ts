@@ -201,6 +201,9 @@ export async function auditAndRepairSpreadsheets(
         database.transaction(() => {
           const replacedSheet = replacedSheets.get(year);
           if (!replacedSheet) throw new Error('Replacement lost its original spreadsheet identity');
+          if (database.groupSpreadsheets.getByYear(groupId, year) !== replacedSheet) {
+            throw new Error('Spreadsheet replacement was superseded by another repair');
+          }
           database.groupSpreadsheets.setYear(groupId, year, spreadsheetId);
           bindBankProposalSheetReplacement(
             groupId,

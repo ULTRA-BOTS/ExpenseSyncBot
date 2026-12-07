@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { analyze, series } from '../../services/bank/subscription-test-fixtures';
 import { createTestDb } from '../../test-utils/db';
+import type { BankProposalPayload } from '../bank-proposals.types';
 import type { BankTransaction } from '../types';
 import { BankProposalsRepository } from './bank-proposals.repository';
 
@@ -377,6 +378,7 @@ function preparePurposeRelation(
   repo: BankProposalsRepository,
   purposeQuestion = true,
   intervalMonths?: 1,
+  overrides: Partial<BankProposalPayload> = {},
 ) {
   db.query("UPDATE bank_transactions SET account_id = 'card' WHERE id = 1").run();
   const batch = repo.ensureBatch(1, 'live:2026-11', 7);
@@ -396,6 +398,7 @@ function preparePurposeRelation(
     eurAmount: 18,
     purposeQuestion,
     ...(intervalMonths === undefined ? {} : { intervalMonths }),
+    ...overrides,
   };
   const created = repo.upsert(1, batch.id, payload);
   assert(created);
@@ -423,6 +426,44 @@ function preparePurposeRelation(
   assert(recorded);
   return recorded;
 }
+
+test('an older recorded purpose answer preserves the complete newer confirmed series', () => {
+  const repo = seed();
+  const baseline = {
+    key: 'unestablished-series',
+    connectionId: 1,
+    accountId: 'card',
+    merchantKey: 'example service',
+    currency: 'USD' as const,
+    expectedAmount: 20,
+    anchorDay: 3,
+    intervalMonths: 1 as const,
+    lastTransactionDate: '2026-10-03',
+    sourceExternalId: 'previous-observation',
+  };
+  const item = preparePurposeRelation(repo, true, 1, {
+    kind: 'subscription',
+    relatedSeriesOptions: [baseline],
+  });
+  const latest = {
+    ...baseline,
+    expectedAmount: 30,
+    lastTransactionDate: '2026-12-03',
+    sourceExternalId: 'newer-observation',
+    confirmedAt: '2026-12-04T10:00:00Z',
+  };
+  db.query(
+    'INSERT INTO bank_subscription_series(group_id,series_key,payload_json) VALUES(1,?,?)',
+  ).run(latest.key, JSON.stringify(latest));
+  const beforeExpenses = db.query('SELECT * FROM expenses').all();
+  expect(repo.resolvePurpose(item.id, 1, item.revision, 'subscription')).toBe(true);
+  expect(repo.confirmedSeries(1)).toEqual([latest]);
+  expect(repo.paymentFeedback(1)).toMatchObject([
+    { externalId: 'booked-1', purpose: 'subscription' },
+  ]);
+  expect(repo.find(item.id, 1)?.payload.purposeQuestion).toBe(false);
+  expect(db.query('SELECT * FROM expenses').all()).toEqual(beforeExpenses);
+});
 
 test('rejected same-series answers leave no subscription feedback or partial state', () => {
   const repo = seed();

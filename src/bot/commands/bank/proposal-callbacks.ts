@@ -5,6 +5,7 @@ import type { Group } from '../../../database/types';
 import {
   BANK_PROPOSAL_MATCH_PAGE_SIZE,
   BANK_PROPOSAL_SERIES_PAGE_SIZE,
+  BANK_PROPOSAL_SOURCE_PAGE_SIZE,
   bankProposalMatchingExpenses,
 } from '../../../services/bank/proposal-card';
 import {
@@ -38,6 +39,7 @@ const actions = new Map<string, number>([
   ['link', 2],
   ['newexpense', 1],
   ['series_page', 1],
+  ['source_page', 1],
   ['series_choose', 1],
   ['rel_same', 0],
   ['rel_new', 0],
@@ -107,7 +109,7 @@ interface CallbackContext extends CallbackAction {
 
 function extraMinimum(action: string | undefined, index: number): number {
   if (action === 'categories') return -1;
-  if (action === 'series_page') return 0;
+  if (action === 'series_page' || action === 'source_page') return 0;
   if (action === 'review_page' && index === 1) return 0;
   return 1;
 }
@@ -180,35 +182,56 @@ function seriesPageAvailable(item: BankProposalItem, page: number): boolean {
   );
 }
 
-async function navigateCard(context: CallbackContext): Promise<boolean> {
-  const { action, id, first, second, request, group, item } = context;
-  if (!['view', 'categories', 'review', 'review_page', 'series_page'].includes(action))
-    return false;
-  const categoryPage = action === 'categories' ? first : undefined;
-  const reviewId = action === 'review' || action === 'review_page' ? first : undefined;
-  const reviewPage = action === 'review_page' ? second : undefined;
-  const seriesPage = action === 'series_page' ? first : undefined;
-  if (seriesPage !== undefined && !seriesPageAvailable(item, seriesPage)) {
-    await request.answer('Страница не найдена');
-    return true;
-  }
+function sourcePageAvailable(item: BankProposalItem, page: number): boolean {
+  const ids = [
+    ...item.payload.transactionIds,
+    ...item.payload.matchedTransactionIds,
+    ...(item.payload.refundTransactionIds ?? []),
+  ];
+  const count = database.bankProposals.sources(item.group_id, ids).length;
+  return page < Math.max(1, Math.ceil(count / BANK_PROPOSAL_SOURCE_PAGE_SIZE));
+}
+
+function navigationError(context: CallbackContext): string | null {
+  const { action, first, second, group, item } = context;
+  if (action === 'series_page' && !seriesPageAvailable(item, first)) return 'Страница не найдена';
+  if (action === 'source_page' && !sourcePageAvailable(item, first)) return 'Страница не найдена';
   if (
-    categoryPage !== undefined &&
-    categoryPage > Math.ceil(database.categories.findByGroupId(group.id).length / 6)
-  ) {
-    await request.answer('Страница не найдена');
-    return true;
-  }
-  if (reviewId !== undefined && !item.payload.transactionIds.includes(reviewId)) {
-    await request.answer('Списание не найдено');
-    return true;
-  }
-  if (reviewPage !== undefined && !matchPageAvailable(item, first, reviewPage)) {
-    await request.answer('Страница не найдена');
+    action === 'categories' &&
+    first > Math.ceil(database.categories.findByGroupId(group.id).length / 6)
+  )
+    return 'Страница не найдена';
+  if (
+    (action === 'review' || action === 'review_page') &&
+    !item.payload.transactionIds.includes(first)
+  )
+    return 'Списание не найдено';
+  if (action === 'review_page' && !matchPageAvailable(item, first, second))
+    return 'Страница не найдена';
+  return null;
+}
+
+async function navigateCard(context: CallbackContext): Promise<boolean> {
+  const { action, id, first, second, request, group } = context;
+  if (
+    !['view', 'categories', 'review', 'review_page', 'series_page', 'source_page'].includes(action)
+  )
+    return false;
+  const error = navigationError(context);
+  if (error) {
+    await request.answer(error);
     return true;
   }
   await request.answer();
-  await refreshBankProposalCard(id, group, categoryPage, reviewId, reviewPage, seriesPage);
+  await refreshBankProposalCard(
+    id,
+    group,
+    action === 'categories' ? first : undefined,
+    action === 'review' || action === 'review_page' ? first : undefined,
+    action === 'review_page' ? second : undefined,
+    action === 'series_page' ? first : undefined,
+    action === 'source_page' ? first : undefined,
+  );
   return true;
 }
 

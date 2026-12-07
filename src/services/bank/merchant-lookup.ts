@@ -64,7 +64,7 @@ function publicInput(input: PublicMerchant): PublicMerchant | null {
     name.length > 100 ||
     [...normalized].some((char) => char < ' ' || char === '\u007f' || char === '@') ||
     /\p{Nd}{4,}/u.test(name) ||
-    /(?:\p{Nd}[\s().+/_-]*){7}/u.test(name) ||
+    /(?:\p{Nd}[\s\p{P}\p{S}]*){7}/u.test(name) ||
     /\p{Cf}/u.test(name) ||
     /(?:^|[^\p{L}\p{N}])(?:card|account|iban|transaction|invoice|reference|карта|счет|счёт)(?=$|[^\p{L}\p{N}])/iu.test(
       name,
