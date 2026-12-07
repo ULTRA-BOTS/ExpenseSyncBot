@@ -259,7 +259,7 @@ const report = {
   },
 };
 writePrivateReport(outputPath, JSON.stringify(report, null, 2));
-console.log(JSON.stringify({
+process.stdout.write(JSON.stringify({
   reportPath: resolve(outputPath), inputSha256: report.inputSha256, counts: report.counts,
   minimumTwo: { proposed: report.minimumTwo.proposed, detected: report.minimumTwo.detectedKnownPositives,
     expected: report.minimumTwo.knownPositiveCount, falsePositives: report.minimumTwo.knownFalsePositives,
@@ -282,4 +282,4 @@ console.log(JSON.stringify({
   currentMonthly: current.monthly.length,
   currentReviewCards: report.current.reviewRequiredCards, currentActionableCards: report.current.actionableCards,
   matchedIdsLeakedIntoMonthly: duplicateMatches.length,
-}));
+}) + '\n');

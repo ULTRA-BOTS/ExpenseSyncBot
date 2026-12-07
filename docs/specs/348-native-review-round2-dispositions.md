@@ -2,7 +2,7 @@
 
 Native run `88bc594acf57bc5b` completed 12 usable calls, with no failed calls or degraded roles. Its 35 entries are assigned exactly once to 21 invariants below. The ordinary checkpoint is `54b5afed913aa3863486dfb64d2a3667853768cb`. Further metadata and repeat-import requirements came from the actual production-copy shadow.
 
-All listed native invariants are addressed in source with regression coverage and bounded independent source review. **Fresh source-bound native verification is pending.** An ordinary checkpoint or source review does not authorize publication or production enablement. The separate target-shadow repeat gate passed against the exact combined source; its receipt and limitations are documented in the validation report.
+All listed native invariants are addressed in source with regression coverage and bounded independent source review. **Normal native run f68dd792714d5f1a passed the corrected source with three usable calls and no findings.** The subsequent bounded CI stdout and CodeQL corrections require their own fresh incremental review. An ordinary checkpoint or source review alone does not authorize publication or production enablement. The separate target-shadow repeat gate passed against the exact combined source; its receipt and limitations are documented in the validation report.
 
 | Group | Native entries | Invariant | Correction evidence |
 | --- | --- | --- | --- |
@@ -78,3 +78,15 @@ All three native calls were usable, without failures or degradation. Sol-correct
 The normal run completed three usable calls with no failures or degradation and one correctness P2 at `sync.ts:770`. A fresh unpinned pending expense and a full native-identical Sheet copy with EUR drift must not become two expenses while another row is malformed. Patch `e9d27afbc5f899eb8ee714bf8687f6e464567de060d2e47b8eae2d9be88c95a6` places this row in the existing ambiguity graph before its early return. An independently reproduced alternate-owner deletion case is covered: the graph retains that ordinary owner while the protected unattempted owner cannot spread ambiguity by a short key.
 
 Direct evidence: three copy/order regressions plus the alternate-owner counterexample reproduced failures before correction; 105 focused/neighbor tests and 987 assertions pass. Distinct-comment import, repeat stability, corrected reads, no redundant append and original bank links remain covered. The combined suite passes 7,117 tests / 281 files. Status: addressed, awaiting fresh source-bound native verification. The failed e62 run and its ordinary checkpoint are not counted as approval.
+
+## Passed run f68dd792714d5f1a and incremental CI correction
+
+The normal auto-selected native run passed with three usable calls, zero failures, no degraded role and no findings. It created ordinary reviewed commit `c52623c992d2e7132809acfa1d66ae55ae55e944`; proof SHA-256 is `dc3b53e3a56c8dc1beae880b5e768a7d2ea27ce15179da10b2033fe584a24ada`. This closes the prior financial invariants, including the native-copy/alternate-owner boundary. Earlier failed runs remain historical evidence and are not counted as approval.
+
+PR 355 CI subsequently found two machine-readable `console.log` calls. The three-line stdout-only correction preserves exact JSON/newline behavior and changes no detector or financial logic. Actual CLI and import-boundary tests, the unchanged trusted-main leftover gate, the 7,117-test full suite and a fresh actual target confirmation all passed. Source/code/data bindings are recorded in the validation document. Status: fresh incremental native verification pending for this CI correction; CI, exact-head Stage QA and production cutover remain separate.
+
+## Incremental CodeQL findings
+
+PR 355's actual self-gate reported three test-only pathname check/read warnings and one credential-correlation false positive. The tests now read metadata and contents through the same open descriptor, with explicit synthetic public-file preconditions and guaranteed close. The merchant lookup uses the already-established random API-key usage fingerprint; an adjacent exact-rule justification records its non-authenticating purpose through the trusted workflow's existing mechanism. No authentication, gate severity or global exclusion changed.
+
+Patch `6bc3cd877c6023dc564505af11520908b96a68b506dfb7d9cf80bc44decea63f` passed bounded independent source review, focused tests, the complete 7,117-test gate and the unchanged trusted-main leftover check. Actual target report `e748f278f435634e671a44aa2812345b264e9d38ebe62e7cb688aa43da63922a` qualifies the current code tree `71d4c166bb917cc0561284bc2d8fd1882edec50c` with fresh full recognition and unchanged conservation/idempotence results. Fresh incremental native review and actual PR CI remain pending for these bounded CI corrections; no earlier native receipt is substituted for that content.

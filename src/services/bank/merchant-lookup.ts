@@ -223,6 +223,7 @@ async function nativeRequest(input: PublicMerchant, signal: AbortSignal): Promis
     async (client, attemptSignal) => {
       const started = Date.now();
       // Non-authenticating correlation of a high-entropy API key; never the credential itself.
+      // codeql[js/insufficient-password-hash] Correlation only: a random API key is not a stored password.
       const credentialId = createHash('sha256').update(client.apiKey).digest('hex').slice(0, 12);
       try {
         const response = await client.post('/messages', {

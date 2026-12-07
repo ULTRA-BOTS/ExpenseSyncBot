@@ -1,7 +1,17 @@
 // Execute isolated Bun processes so analysis tools cannot inherit test mocks or bot credentials.
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTestDb } from '../test-utils/db';
@@ -39,7 +49,7 @@ test('standalone currency analysis needs no bot credentials and opens no applica
   const moduleUrl = new URL('../services/currency/converter.ts', import.meta.url).href;
   const result = await runIsolated(directory, [
     '-e',
-    `const { convertCurrency } = await import(${JSON.stringify(moduleUrl)}); console.log(JSON.stringify({ amount: convertCurrency(100, 'USD', 'EUR') }));`,
+    `const { convertCurrency } = await import(${JSON.stringify(moduleUrl)}); process.stdout.write(JSON.stringify({ amount: convertCurrency(100, 'USD', 'EUR') }) + '\\n');`,
   ]);
   expect(result.exitCode).toBe(0);
   expect(result.stderr).toBe('');
@@ -92,14 +102,19 @@ test('built operator CLI reads its explicit snapshot without credentials, migrat
   expect(reportPath).toBeDefined();
   if (!reportPath) throw new Error('Missing aggregate report path');
   directories.push(dirname(reportPath));
+  const reportDescriptor = openSync(reportPath, 'r');
+  try {
+    expect(fstatSync(reportDescriptor).mode & 0o777).toBe(0o600);
+    const report = JSON.parse(readFileSync(reportDescriptor, 'utf8'));
+    expect(report.mode).toBe('read_only_stored_snapshot');
+    expect(report.rolloutGate).toBe('not_evaluated');
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({ legacyCardsEnabled: true, proposalsEnabled: false });
+    expect(report.sourceManifest).toEqual(manifest);
+    expect(report.bundleSha256).toBe(digest(bundlePath));
+  } finally {
+    closeSync(reportDescriptor);
+  }
   expect(statSync(dirname(reportPath)).mode & 0o777).toBe(0o700);
-  expect(statSync(reportPath).mode & 0o777).toBe(0o600);
   expect(statSync(join(dirname(reportPath), 'run.log')).mode & 0o777).toBe(0o600);
-  const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-  expect(report.mode).toBe('read_only_stored_snapshot');
-  expect(report.rolloutGate).toBe('not_evaluated');
-  expect(report.groups).toHaveLength(1);
-  expect(report.groups[0]).toMatchObject({ legacyCardsEnabled: true, proposalsEnabled: false });
-  expect(report.sourceManifest).toEqual(manifest);
-  expect(report.bundleSha256).toBe(digest(bundlePath));
 }, 10000);
