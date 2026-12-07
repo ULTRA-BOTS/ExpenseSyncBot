@@ -1,7 +1,15 @@
 // Preserves full-suite push gating while routing execution to the approved isolated runner.
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,20 +26,30 @@ const refLine = (remoteRef: string, localSha = SHA) =>
  * Runs the pre-push test command with `stdin` as git's ref lines, in a throwaway HOME whose
  * server-run stand-in records its arguments instead of running the suite.
  */
-function runHook(stdin: string) {
+function runHook(stdin: string, inheritedGit: NodeJS.ProcessEnv = {}) {
   const home = mkdtempSync(join(tmpdir(), 'esb-pre-push-'));
   try {
     const serverRun = join(home, '.agents/skills/server-offload/server-run');
     const calls = join(home, 'server-run.calls');
+    const gitContext = join(home, 'git-context');
     mkdirSync(join(serverRun, '..'), { recursive: true });
-    writeFileSync(serverRun, `#!/bin/sh\necho "$*" >> '${calls}'\n`, { mode: 0o755 });
+    writeFileSync(
+      serverRun,
+      `#!/bin/sh\necho "$*" >> '${calls}'\nprintf '%s' "\${GIT_DIR+present}\${GIT_WORK_TREE+present}\${GIT_INDEX_FILE+present}\${GIT_COMMON_DIR+present}\${GIT_PREFIX+present}" > '${gitContext}'\n`,
+      { mode: 0o755 },
+    );
     const result = spawnSync('sh', [SCRIPT], {
-      env: { ...process.env, HOME: home },
+      env: { ...process.env, ...inheritedGit, HOME: home },
       input: stdin,
       encoding: 'utf8',
     });
     const ran = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean) : [];
-    return { status: result.status, stderr: result.stderr, ran };
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      ran,
+      gitContext: existsSync(gitContext) ? readFileSync(gitContext, 'utf8') : null,
+    };
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -79,6 +97,19 @@ describe('pre-push test command', () => {
     expect(runHook('').ran).toEqual(['--timeout 900 -- env TEST_CONCURRENCY=6 bun run test']);
   });
 
+  test('the suite child cannot inherit the hook repository context', () => {
+    const r = runHook(refLine('refs/heads/feature'), {
+      GIT_DIR: '/not-a-repository',
+      GIT_WORK_TREE: '/not-a-work-tree',
+      GIT_INDEX_FILE: '/not-an-index',
+      GIT_COMMON_DIR: '/not-a-common-dir',
+      GIT_PREFIX: 'foreign-prefix/',
+    });
+    expect(r.status).toBe(0);
+    expect(r.ran).toEqual(['--timeout 900 -- env TEST_CONCURRENCY=6 bun run test']);
+    expect(r.gitContext).toBe('');
+  });
+
   test("the suite's failure fails the push", () => {
     const home = mkdtempSync(join(tmpdir(), 'esb-pre-push-'));
     try {
@@ -109,5 +140,52 @@ test('missing runner fails closed without a local full-suite fallback', () => {
     expect(result.stderr).toContain('no local fallback');
   } finally {
     rmSync(taskHome, { recursive: true, force: true });
+  }
+});
+
+test.each(['clvm', 'home'])('the direct %s suite child has isolated Git context', (host) => {
+  const fixtureHome = mkdtempSync(join(tmpdir(), 'esb-pre-push-local-'));
+  const bin = join(fixtureHome, 'bin');
+  const calls = join(fixtureHome, 'bun.calls');
+  const context = join(fixtureHome, 'git-context');
+  const concurrency = join(fixtureHome, 'concurrency');
+  try {
+    mkdirSync(bin);
+    for (const tool of ['git', 'env']) {
+      const executable = Bun.which(tool);
+      if (!executable) throw new Error(`required tool not found: ${tool}`);
+      symlinkSync(executable, join(bin, tool));
+    }
+    writeFileSync(join(bin, 'hostname'), `#!/bin/sh\necho ${host}\n`, { mode: 0o755 });
+    writeFileSync(
+      join(bin, 'nice'),
+      '#!/bin/sh\n[ "$1" = "-n" ] && [ "$2" = "10" ] || exit 98\nshift 2\nexec "$@"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(bin, 'bun'),
+      `#!/bin/sh\necho "$*" > '${calls}'\nprintf '%s' "\${GIT_DIR+present}\${GIT_WORK_TREE+present}\${GIT_INDEX_FILE+present}\${GIT_COMMON_DIR+present}\${GIT_PREFIX+present}" > '${context}'\nprintf '%s' "$TEST_CONCURRENCY" > '${concurrency}'\n`,
+      { mode: 0o755 },
+    );
+    const result = spawnSync('/bin/sh', [SCRIPT], {
+      env: {
+        ...process.env,
+        HOME: fixtureHome,
+        PATH: bin,
+        GIT_DIR: '/not-a-repository',
+        GIT_WORK_TREE: '/not-a-work-tree',
+        GIT_INDEX_FILE: '/not-an-index',
+        GIT_COMMON_DIR: '/not-a-common-dir',
+        GIT_PREFIX: 'foreign-prefix/',
+      },
+      input: refLine('refs/heads/feature'),
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(calls, 'utf8')).toBe('run test\n');
+    expect(readFileSync(context, 'utf8')).toBe('');
+    expect(readFileSync(concurrency, 'utf8')).toBe('6');
+  } finally {
+    rmSync(fixtureHome, { recursive: true, force: true });
   }
 });
