@@ -2,7 +2,14 @@
 import { SQLiteError } from 'bun:sqlite';
 import type { CurrencyCode } from '../../config/constants';
 import { database } from '../../database';
-import type { Expense } from '../../database/types';
+import type { Expense, ExpenseSnapshot } from '../../database/types';
+import {
+  bankProposalExpenseIds,
+  deleteSyncedBankProposalExpense,
+  prepareBankProposalRollback,
+  protectedBankProposalExpenseIds,
+  restoreBankProposalRollback,
+} from '../../services/bank/proposal-sheet-delivery';
 import { sendMessage, withChatContext } from '../../services/bank/telegram-sender';
 import { getBudgetManager } from '../../services/budget-manager';
 import {
@@ -65,11 +72,17 @@ export interface SyncResult {
   added: SyncedExpense[];
   deleted: SyncedExpense[];
   updated: Array<SyncedExpense & { field: string }>;
-  /** Sheet rows left unwritten because they reference a missing user or group (logged). */
-  skipped: SyncedExpense[];
+  /** Sheet rows left unwritten because their owner is missing or their bank identity is ambiguous. */
+  skipped: SkippedExpense[];
+  /** Local bank commits retained because this sheet snapshot cannot resolve their delivery. */
+  retainedBank: SyncedExpense[];
   createdCategories: string[];
   errors: MultiCurrencyRowError[];
   eurMismatches: EurMismatchWarning[];
+}
+
+interface SkippedExpense extends SyncedExpense {
+  reason?: 'ambiguous_bank_identity';
 }
 
 interface ParsedSheetRow {
@@ -89,6 +102,11 @@ interface SyncRun {
   defaultUserId: number | undefined;
   dbPool: Map<string, Expense[]>;
   result: SyncResult;
+  protectedIds: Set<number>;
+  deletionProtectedIds: Set<number>;
+  ambiguousIds: Set<number>;
+  attemptedIds: Set<number>;
+  proposalIds: Set<number>;
 }
 
 /** Create categories referenced by the sheet that the group does not have yet. */
@@ -122,39 +140,142 @@ function buildDbPool(dbExpenses: Expense[]): Map<string, Expense[]> {
   return dbPool;
 }
 
+function countNativeSheetRows(rows: SheetRow[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const parsed = sheetRowToKey(row);
+    if (!parsed) continue;
+    const key = JSON.stringify([parsed.key, row.comment]);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function groupExpensesByComment(candidates: Expense[]): Map<string, Expense[]> {
+  const groups = new Map<string, Expense[]>();
+  for (const candidate of candidates) {
+    const same = groups.get(candidate.comment) ?? [];
+    same.push(candidate);
+    groups.set(candidate.comment, same);
+  }
+  return groups;
+}
+
+function isPartialBankGroup(
+  owners: Expense[],
+  found: number,
+  proposalIds: Set<number>,
+  attemptedIds: Set<number>,
+): boolean {
+  return (
+    found > 0 &&
+    found < owners.length &&
+    owners.some((owner) => proposalIds.has(owner.id)) &&
+    (new Set(owners.map((owner) => owner.eur_amount)).size > 1 ||
+      owners.some((owner) => attemptedIds.has(owner.id)))
+  );
+}
+
+/** A partial native fingerprint cannot identify an uncertain or differently valued surviving bank owner. */
+function partialBankAmbiguities(
+  sheetExpenses: SheetRow[],
+  dbPool: Map<string, Expense[]>,
+  proposalIds: Set<number>,
+  attemptedIds: Set<number>,
+): Set<number> {
+  if (proposalIds.size === 0) return new Set();
+  const counts = countNativeSheetRows(sheetExpenses);
+  const ambiguous = new Set<number>();
+  for (const [key, candidates] of dbPool) {
+    for (const [comment, owners] of groupExpensesByComment(candidates)) {
+      const found = counts.get(JSON.stringify([key, comment])) ?? 0;
+      if (isPartialBankGroup(owners, found, proposalIds, attemptedIds)) {
+        for (const owner of owners) ambiguous.add(owner.id);
+      }
+    }
+  }
+  return ambiguous;
+}
+
+function sheetExpense({ row, parsed }: UnmatchedSheetRow): SyncedExpense {
+  return {
+    date: row.date,
+    amount: parsed.amount,
+    currency: parsed.currency,
+    category: row.category,
+    comment: row.comment,
+  };
+}
+
+function consumeExactMatch(
+  candidates: Expense[],
+  index: number,
+  exactMatched: Set<number>,
+  result: SyncResult,
+): boolean {
+  if (index === -1) return false;
+  const matched = candidates.splice(index, 1)[0];
+  if (matched) exactMatched.add(matched.id);
+  result.unchanged++;
+  return true;
+}
+
+/** Bank native fallback runs only after every exact valuation has reserved its row. */
+function matchBankNativeRows(
+  rows: UnmatchedSheetRow[],
+  dbPool: Map<string, Expense[]>,
+  proposalIds: Set<number>,
+  exactMatched: Set<number>,
+  result: SyncResult,
+): UnmatchedSheetRow[] {
+  return rows.filter((unmatched) => {
+    const candidates = dbPool.get(unmatched.parsed.key) ?? [];
+    const index = candidates.findIndex(
+      (expense) => proposalIds.has(expense.id) && expense.comment === unmatched.row.comment,
+    );
+    return !consumeExactMatch(candidates, index, exactMatched, result);
+  });
+}
+
 /** Pass 1: consume exact matches (key + comment + eurAmount) from the pool. */
 function matchExactRows(
   sheetExpenses: SheetRow[],
   dbPool: Map<string, Expense[]>,
   result: SyncResult,
+  proposalIds: Set<number>,
+  ambiguousIds: Set<number>,
 ): { unmatchedSheetRows: UnmatchedSheetRow[]; exactMatched: Set<number> } {
-  const exactMatched = new Set<number>(); // DB expense IDs that matched exactly
+  const exactMatched = new Set<number>();
   const unmatchedSheetRows: UnmatchedSheetRow[] = [];
-
   for (const row of sheetExpenses) {
     const parsed = sheetRowToKey(row);
     if (!parsed) continue;
-
-    const candidates = dbPool.get(parsed.key);
-    if (!candidates || candidates.length === 0) {
-      unmatchedSheetRows.push({ row, parsed });
+    const candidates = dbPool.get(parsed.key) ?? [];
+    if (
+      candidates.some(
+        (candidate) => candidate.comment === row.comment && ambiguousIds.has(candidate.id),
+      )
+    ) {
+      result.skipped.push({ ...sheetExpense({ row, parsed }), reason: 'ambiguous_bank_identity' });
       continue;
     }
-
-    // Find exact match
-    const exactIdx = candidates.findIndex(
-      (e) => e.comment === row.comment && Math.abs(e.eur_amount - row.eurAmount) <= 0.01,
+    const index = candidates.findIndex(
+      (expense) =>
+        expense.comment === row.comment && Math.abs(expense.eur_amount - row.eurAmount) <= 0.01,
     );
-
-    if (exactIdx !== -1) {
-      const matched = candidates.splice(exactIdx, 1)[0];
-      if (matched) exactMatched.add(matched.id);
-      result.unchanged++;
-    } else {
+    if (!consumeExactMatch(candidates, index, exactMatched, result))
       unmatchedSheetRows.push({ row, parsed });
-    }
   }
-  return { unmatchedSheetRows, exactMatched };
+  return {
+    unmatchedSheetRows: matchBankNativeRows(
+      unmatchedSheetRows,
+      dbPool,
+      proposalIds,
+      exactMatched,
+      result,
+    ),
+    exactMatched,
+  };
 }
 
 /**
@@ -180,7 +301,31 @@ function writeRow(run: SyncRun, expense: SyncedExpense, write: () => void): bool
   }
 }
 
-/** Partial match — replace the DB row with the sheet's version and record the update. */
+/** Updating a bank-owned expense must preserve its FK identity and receipt metadata. */
+function updatePreservedExpense(
+  groupId: number,
+  id: number,
+  data: Pick<
+    Expense,
+    'user_id' | 'date' | 'category' | 'comment' | 'amount' | 'currency' | 'eur_amount'
+  >,
+): void {
+  database.exec(
+    `UPDATE expenses SET user_id = ?, date = ?, category = ?, comment = ?, amount = ?, currency = ?, eur_amount = ?
+    WHERE id = ? AND group_id = ?`,
+    data.user_id,
+    data.date,
+    data.category,
+    data.comment,
+    data.amount,
+    data.currency,
+    data.eur_amount,
+    id,
+    groupId,
+  );
+}
+
+/** Partial match — apply the sheet version while retaining bank-owned row identity. */
 function applyPartialMatch(
   run: SyncRun,
   existing: Expense,
@@ -188,16 +333,22 @@ function applyPartialMatch(
   expense: SyncedExpense,
 ): void {
   const changes: string[] = [];
-  if (Math.abs(existing.eur_amount - row.eurAmount) > 0.01) {
-    changes.push(`EUR: ${existing.eur_amount}→${row.eurAmount}`);
+  const bankOwned = run.proposalIds.has(existing.id);
+  const nativeChanged = existing.amount !== parsed.amount || existing.currency !== parsed.currency;
+  const eurAmount = bankOwned && !nativeChanged ? existing.eur_amount : row.eurAmount;
+  if (nativeChanged) changes.push(`Сумма: ${existing.amount}→${parsed.amount}`);
+  if (existing.date !== row.date) changes.push(`Дата: ${existing.date}→${row.date}`);
+  if (existing.category !== row.category)
+    changes.push(`Категория: ${existing.category}→${row.category}`);
+  if (Math.abs(existing.eur_amount - eurAmount) > 0.01) {
+    changes.push(`EUR: ${existing.eur_amount}→${eurAmount}`);
   }
   if (existing.comment !== row.comment) {
     changes.push(`"${existing.comment || ''}"→"${row.comment || ''}"`);
   }
 
   const written = writeRow(run, expense, () => {
-    database.expenses.delete(existing.id);
-    database.expenses.create({
+    const data = {
       group_id: run.groupId,
       user_id: existing.user_id,
       date: row.date,
@@ -205,8 +356,13 @@ function applyPartialMatch(
       comment: row.comment,
       amount: parsed.amount,
       currency: parsed.currency,
-      eur_amount: row.eurAmount,
-    });
+      eur_amount: eurAmount,
+    };
+    if (bankOwned) updatePreservedExpense(run.groupId, existing.id, data);
+    else {
+      database.expenses.delete(existing.id);
+      database.expenses.create(data);
+    }
   });
   if (written) run.result.updated.push({ ...expense, field: changes.join(', ') });
 }
@@ -241,27 +397,247 @@ function applyNewRow(
   if (written) run.result.added.push(expense);
 }
 
-/** Pass 2: unmatched sheet rows — try partial match (update) or add. */
-function applyUnmatchedRows(run: SyncRun, unmatchedSheetRows: UnmatchedSheetRow[]): void {
-  for (const unmatched of unmatchedSheetRows) {
-    const { row, parsed } = unmatched;
-    const candidates = run.dbPool.get(parsed.key);
-    const expense: SyncedExpense = {
-      date: row.date,
-      amount: parsed.amount,
-      currency: parsed.currency,
-      category: row.category,
-      comment: row.comment,
-    };
+/** At most one editable native field differs; saved EUR is never evidence of row ownership. */
+function possibleNativeEdit(candidate: Expense, row: SheetRow, parsed: ParsedSheetRow): boolean {
+  const sameFields =
+    Number(candidate.date === row.date) +
+    Number(candidate.category === row.category) +
+    Number(candidate.amount === parsed.amount) +
+    Number(candidate.currency === parsed.currency) +
+    Number(candidate.comment === row.comment);
+  return sameFields >= 4;
+}
 
-    if (candidates && candidates.length > 0) {
-      const existing = candidates.shift();
-      if (!existing) continue;
-      applyPartialMatch(run, existing, unmatched, expense);
-    } else {
-      applyNewRow(run, unmatched, expense);
+function hasNativeEdit(
+  candidates: Iterable<Expense>,
+  row: SheetRow,
+  parsed: ParsedSheetRow,
+): boolean {
+  for (const candidate of candidates) if (possibleNativeEdit(candidate, row, parsed)) return true;
+  return false;
+}
+
+interface MatchCandidates {
+  remaining: Map<number, Expense>;
+  bank: Map<number, Expense>;
+  attempted: Map<number, Expense>;
+  ambiguous: Map<number, Expense>;
+}
+
+function indexUnmatchedCandidate(run: SyncRun, index: MatchCandidates, candidate: Expense): void {
+  index.remaining.set(candidate.id, candidate);
+  if (run.attemptedIds.has(candidate.id)) index.attempted.set(candidate.id, candidate);
+  if (run.ambiguousIds.has(candidate.id)) index.ambiguous.set(candidate.id, candidate);
+  if (
+    run.proposalIds.has(candidate.id) &&
+    (!run.protectedIds.has(candidate.id) || run.attemptedIds.has(candidate.id))
+  ) {
+    index.bank.set(candidate.id, candidate);
+  }
+}
+
+function indexUnmatchedCandidates(run: SyncRun): MatchCandidates {
+  const index: MatchCandidates = {
+    remaining: new Map(),
+    bank: new Map(),
+    attempted: new Map(),
+    ambiguous: new Map(),
+  };
+  for (const candidates of run.dbPool.values()) {
+    for (const candidate of candidates) indexUnmatchedCandidate(run, index, candidate);
+  }
+  return index;
+}
+
+/** Resolve all connected ownership ambiguities before any row consumes or rewrites an expense. */
+class BankRowAmbiguities {
+  private readonly rows = new Set<UnmatchedSheetRow>();
+  private readonly relationships = new Map<UnmatchedSheetRow, Expense[]>();
+  private readonly queue: Expense[];
+
+  constructor(
+    private run: SyncRun,
+    private candidates: MatchCandidates,
+  ) {
+    this.queue = [...candidates.ambiguous.values()];
+  }
+
+  find(unmatchedRows: UnmatchedSheetRow[]): Set<UnmatchedSheetRow> {
+    if (
+      !this.candidates.bank.size &&
+      !this.candidates.attempted.size &&
+      !this.candidates.ambiguous.size
+    )
+      return this.rows;
+    const rowsByOwner = this.seedRows(unmatchedRows);
+    for (const rows of rowsByOwner.values()) this.holdContestedOwner(rows);
+    this.propagate(unmatchedRows);
+    return this.rows;
+  }
+
+  private alternativesFor(unmatched: UnmatchedSheetRow): Expense[] {
+    const cached = this.relationships.get(unmatched);
+    if (cached) return cached;
+    const alternatives = [...this.candidates.remaining.values()].filter(
+      (candidate) =>
+        (!this.run.protectedIds.has(candidate.id) || this.run.attemptedIds.has(candidate.id)) &&
+        possibleNativeEdit(candidate, unmatched.row, unmatched.parsed),
+    );
+    this.relationships.set(unmatched, alternatives);
+    return alternatives;
+  }
+
+  private hold(unmatched: UnmatchedSheetRow): void {
+    if (this.rows.has(unmatched)) return;
+    this.rows.add(unmatched);
+    for (const candidate of this.alternativesFor(unmatched)) {
+      this.run.deletionProtectedIds.add(candidate.id);
+      if (!this.candidates.ambiguous.has(candidate.id)) {
+        this.candidates.ambiguous.set(candidate.id, candidate);
+        this.queue.push(candidate);
+      }
     }
   }
+
+  private indexOwners(
+    rowsByOwner: Map<number, UnmatchedSheetRow[]>,
+    alternatives: Expense[],
+    unmatched: UnmatchedSheetRow,
+  ): void {
+    for (const owner of alternatives) {
+      if (!this.candidates.bank.has(owner.id)) continue;
+      const rows = rowsByOwner.get(owner.id) ?? [];
+      rows.push(unmatched);
+      rowsByOwner.set(owner.id, rows);
+    }
+  }
+
+  private seedRows(unmatchedRows: UnmatchedSheetRow[]): Map<number, UnmatchedSheetRow[]> {
+    const rowsByOwner = new Map<number, UnmatchedSheetRow[]>();
+    for (const unmatched of unmatchedRows) {
+      const attempted = hasNativeEdit(
+        this.candidates.attempted.values(),
+        unmatched.row,
+        unmatched.parsed,
+      );
+      if (
+        !attempted &&
+        !hasNativeEdit(this.candidates.bank.values(), unmatched.row, unmatched.parsed)
+      )
+        continue;
+      const alternatives = this.alternativesFor(unmatched);
+      if (attempted || alternatives.length > 1) this.hold(unmatched);
+      this.indexOwners(rowsByOwner, alternatives, unmatched);
+    }
+    return rowsByOwner;
+  }
+
+  private holdContestedOwner(rows: UnmatchedSheetRow[]): void {
+    if (rows.length <= 1) return;
+    for (const row of rows) this.hold(row);
+  }
+
+  private propagate(unmatchedRows: UnmatchedSheetRow[]): void {
+    // Array iteration visits owners added by hold(), including links to earlier ordinary rows.
+    for (const owner of this.queue) {
+      for (const unmatched of unmatchedRows) {
+        if (!this.rows.has(unmatched) && possibleNativeEdit(owner, unmatched.row, unmatched.parsed))
+          this.hold(unmatched);
+      }
+    }
+  }
+}
+
+function consumeUnmatchedExpense(
+  run: SyncRun,
+  candidates: MatchCandidates,
+  expense: Expense,
+): void {
+  const pool = run.dbPool.get(dbExpenseToKey(expense));
+  const index = pool?.findIndex((candidate) => candidate.id === expense.id) ?? -1;
+  if (pool && index !== -1) pool.splice(index, 1);
+  candidates.bank.delete(expense.id);
+}
+
+function editedBankCandidates(
+  run: SyncRun,
+  candidates: MatchCandidates,
+  { row, parsed }: UnmatchedSheetRow,
+): Expense[] {
+  return [...candidates.bank.values()].filter(
+    (candidate) =>
+      run.proposalIds.has(candidate.id) &&
+      !run.protectedIds.has(candidate.id) &&
+      candidate.currency === parsed.currency &&
+      possibleNativeEdit(candidate, row, parsed),
+  );
+}
+
+function applyUnmatchedRow(
+  run: SyncRun,
+  index: MatchCandidates,
+  ambiguousRows: Set<UnmatchedSheetRow>,
+  unmatched: UnmatchedSheetRow,
+): void {
+  const candidates = run.dbPool.get(unmatched.parsed.key);
+  const expense = sheetExpense(unmatched);
+  if (
+    ambiguousRows.has(unmatched) ||
+    candidates?.some((candidate) => run.ambiguousIds.has(candidate.id))
+  ) {
+    run.result.skipped.push({ ...expense, reason: 'ambiguous_bank_identity' });
+    return;
+  }
+  // An unresolved bank commit is not a fuzzy match for an unrelated sheet comment.
+  const partial = candidates?.find((candidate) => !run.protectedIds.has(candidate.id));
+  if (partial) {
+    consumeUnmatchedExpense(run, index, partial);
+    applyPartialMatch(run, partial, unmatched, expense);
+    return;
+  }
+  const edited = editedBankCandidates(run, index, unmatched);
+  if (edited.some((candidate) => run.ambiguousIds.has(candidate.id))) {
+    run.result.skipped.push({ ...expense, reason: 'ambiguous_bank_identity' });
+    return;
+  }
+  const [unique] = edited;
+  if (edited.length === 1 && unique) {
+    consumeUnmatchedExpense(run, index, unique);
+    applyPartialMatch(run, unique, unmatched, expense);
+    return;
+  }
+  applyNewRow(run, unmatched, expense);
+}
+
+/** Pass 2: index eligibility once, discover ambiguity, then consume owners or import new rows. */
+function applyUnmatchedRows(run: SyncRun, unmatchedSheetRows: UnmatchedSheetRow[]): void {
+  const candidates = indexUnmatchedCandidates(run);
+  const ambiguousRows = new BankRowAmbiguities(run, candidates).find(unmatchedSheetRows);
+  for (const unmatched of unmatchedSheetRows)
+    applyUnmatchedRow(run, candidates, ambiguousRows, unmatched);
+}
+
+function deleteOrphanedExpense(
+  expense: Expense,
+  result: SyncResult,
+  protectedIds: Set<number>,
+  proposalIds: Set<number>,
+  groupId: number,
+): void {
+  if (protectedIds.has(expense.id)) {
+    if (proposalIds.has(expense.id)) result.retainedBank.push(expense);
+    return;
+  }
+  if (proposalIds.has(expense.id)) {
+    if (!deleteSyncedBankProposalExpense(groupId, expense.id)) return;
+  } else database.expenses.delete(expense.id);
+  result.deleted.push({
+    date: expense.date,
+    amount: expense.amount,
+    currency: expense.currency,
+    category: expense.category,
+    comment: expense.comment,
+  });
 }
 
 /** Pass 3: remaining unmatched DB expenses — deleted from sheet. */
@@ -269,20 +645,38 @@ function deleteOrphanedExpenses(
   dbPool: Map<string, Expense[]>,
   exactMatched: Set<number>,
   result: SyncResult,
+  protectedIds: Set<number>,
+  proposalIds: Set<number>,
+  groupId: number,
 ): void {
   for (const candidates of dbPool.values()) {
     for (const expense of candidates) {
-      if (exactMatched.has(expense.id)) continue;
-      database.expenses.delete(expense.id);
-      result.deleted.push({
-        date: expense.date,
-        amount: expense.amount,
-        currency: expense.currency,
-        category: expense.category,
-        comment: expense.comment,
-      });
+      if (!exactMatched.has(expense.id))
+        deleteOrphanedExpense(expense, result, protectedIds, proposalIds, groupId);
     }
   }
+}
+
+/** Capture durable delivery revisions; a recovery may return to synced during the sheet read. */
+function bankDeliveryVersions(groupId: number): Map<number, string> {
+  const rows = database.queryAll<{
+    id: number;
+    expense_id: number;
+    revision: number;
+    sheet_state: string;
+    sheet_spreadsheet_id: string | null;
+  }>(
+    `SELECT id, expense_id, revision, sheet_state, sheet_spreadsheet_id FROM bank_proposal_items
+      WHERE group_id = ? AND status = 'recorded' AND expense_id IS NOT NULL ORDER BY id`,
+    groupId,
+  );
+  const grouped = new Map<number, string[]>();
+  for (const row of rows) {
+    const signatures = grouped.get(row.expense_id) ?? [];
+    signatures.push(JSON.stringify(row));
+    grouped.set(row.expense_id, signatures);
+  }
+  return new Map([...grouped].map(([id, signatures]) => [id, JSON.stringify(signatures)]));
 }
 
 /**
@@ -296,6 +690,9 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
     throw new Error('Group not configured for Google Sheets');
   }
 
+  // A send can finish while this read is in flight; its older snapshot must not erase that commit.
+  const deliveriesBeforeRead = bankDeliveryVersions(groupId);
+  const protectedBeforeRead = protectedBankProposalExpenseIds(groupId);
   const {
     expenses: sheetExpenses,
     errors,
@@ -318,9 +715,23 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
       .find((s) => s.spreadsheetId === group.spreadsheet_id)?.year ?? null;
 
   const allDbExpenses = database.expenses.findByGroupId(groupId, 100000);
-  const dbExpenses = spreadsheetYear
-    ? allDbExpenses.filter((e) => e.date.startsWith(`${spreadsheetYear}-`))
-    : allDbExpenses;
+  // A bank row stays in its confirmed sheet when the user edits its date across a year boundary.
+  // Conversely, another sheet's pinned row is outside both this sync's matching and deletion scope.
+  const proposalPins = new Map(
+    database
+      .queryAll<{ expense_id: number; sheet_spreadsheet_id: string }>(
+        `SELECT p.expense_id, p.sheet_spreadsheet_id FROM bank_proposal_items p
+      JOIN expenses e ON e.id = p.expense_id AND e.group_id = p.group_id
+      WHERE p.group_id = ? AND p.status = 'recorded' AND p.sheet_spreadsheet_id IS NOT NULL`,
+        groupId,
+      )
+      .map((item) => [item.expense_id, item.sheet_spreadsheet_id]),
+  );
+  const dbExpenses = allDbExpenses.filter((expense) => {
+    const pin = proposalPins.get(expense.id);
+    if (pin) return pin === group.spreadsheet_id;
+    return !spreadsheetYear || expense.date.startsWith(`${spreadsheetYear}-`);
+  });
   const users = database.users.findByGroupId ? database.users.findByGroupId(groupId) : [];
   // No fallback id: users.id is global, so any constant would hand rows to another group's user.
   const defaultUserId = users[0]?.id;
@@ -331,6 +742,7 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
     deleted: [],
     updated: [],
     skipped: [],
+    retainedBank: [],
     createdCategories: [],
     errors,
     eurMismatches,
@@ -338,11 +750,40 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
 
   createMissingCategories(groupId, sheetExpenses, result.createdCategories);
 
+  const protectedIds = protectedBankProposalExpenseIds(groupId);
+  const proposalIds = bankProposalExpenseIds(groupId);
+  for (const id of protectedBeforeRead) protectedIds.add(id);
+  for (const [id, version] of bankDeliveryVersions(groupId))
+    if (deliveriesBeforeRead.get(id) !== version) protectedIds.add(id);
+  const attemptedIds = new Set(
+    [...protectedIds].filter((id) => proposalPins.get(id) === group.spreadsheet_id),
+  );
   const dbPool = buildDbPool(dbExpenses);
-  const { unmatchedSheetRows, exactMatched } = matchExactRows(sheetExpenses, dbPool, result);
+  const ambiguousIds = partialBankAmbiguities(sheetExpenses, dbPool, proposalIds, attemptedIds);
+  const { unmatchedSheetRows, exactMatched } = matchExactRows(
+    sheetExpenses,
+    dbPool,
+    result,
+    proposalIds,
+    ambiguousIds,
+  );
 
-  applyUnmatchedRows({ groupId, defaultUserId, dbPool, result }, unmatchedSheetRows);
-  deleteOrphanedExpenses(dbPool, exactMatched, result);
+  const deletionProtectedIds = new Set([...protectedIds, ...ambiguousIds]);
+  applyUnmatchedRows(
+    {
+      groupId,
+      defaultUserId,
+      dbPool,
+      result,
+      protectedIds,
+      deletionProtectedIds,
+      ambiguousIds,
+      attemptedIds,
+      proposalIds,
+    },
+    unmatchedSheetRows,
+  );
+  deleteOrphanedExpenses(dbPool, exactMatched, result, deletionProtectedIds, proposalIds, groupId);
 
   logger.info(
     `[SYNC] Done: +${result.added.length} -${result.deleted.length} ~${result.updated.length} =${result.unchanged} skipped:${result.skipped.length}`,
@@ -353,10 +794,17 @@ export async function syncExpenses(groupId: number): Promise<SyncResult> {
 
 /** Format sync result as Telegram message */
 function formatSyncResult(result: SyncResult): string {
-  const lines: string[] = ['✅ Синхронизация завершена!\n'];
+  const unresolved =
+    result.retainedBank.length > 0 ||
+    result.skipped.some((row) => row.reason === 'ambiguous_bank_identity');
+  const lines: string[] = [
+    unresolved
+      ? '⚠️ Синхронизация завершена с нерешёнными строками.\n'
+      : '✅ Синхронизация завершена!\n',
+  ];
 
   const total = result.unchanged + result.added.length + result.updated.length;
-  lines.push(`💾 Всего в БД: ${total}`);
+  lines.push(`💾 Сверено записей: ${total}`);
   lines.push(`✓ Без изменений: ${result.unchanged}`);
 
   appendResultSection(lines, `➕ Добавлено`, result.added, fmtResultItem);
@@ -369,6 +817,9 @@ function formatSyncResult(result: SyncResult): string {
   );
 
   lines.push(...formatSkippedRows(result.skipped));
+  if (result.retainedBank.length)
+    lines.push(`
+⏳ Ожидают сверки с таблицей: ${result.retainedBank.length}`);
 
   if (result.createdCategories.length > 0) {
     lines.push(`\n📁 Новые категории: ${result.createdCategories.join(', ')}`);
@@ -399,6 +850,8 @@ export interface SheetImportResult {
   inserted: number;
   /** Rows skipped because the group has no user to own them — never a global fallback id (#184). */
   skippedNoOwner: number;
+  /** Sheet rows that could be an edit of an already committed bank expense. */
+  skippedBankAmbiguous: number;
 }
 
 /**
@@ -413,10 +866,22 @@ export async function importExpensesFromSheet(
   spreadsheetId: string,
 ): Promise<SheetImportResult> {
   const { expenses: sheetExpenses } = await readExpensesFromSheet(conn, spreadsheetId);
-  if (sheetExpenses.length === 0) return { inserted: 0, skippedNoOwner: 0 };
+  if (sheetExpenses.length === 0)
+    return { inserted: 0, skippedNoOwner: 0, skippedBankAmbiguous: 0 };
 
   const dbExpenses = database.expenses.findByGroupId(groupId, 100000);
   const existingKeys = new Set(dbExpenses.map((e) => dbExpenseToKey(e)));
+  const pinnedBankIds = new Set(
+    database
+      .queryAll<{ expense_id: number }>(
+        `SELECT expense_id FROM bank_proposal_items
+        WHERE group_id = ? AND status = 'recorded' AND sheet_spreadsheet_id = ?`,
+        groupId,
+        spreadsheetId,
+      )
+      .map((item) => item.expense_id),
+  );
+  const pinnedBankExpenses = dbExpenses.filter((expense) => pinnedBankIds.has(expense.id));
 
   const users = database.users.findByGroupId ? database.users.findByGroupId(groupId) : [];
   // No fallback id: users.id is global, so any constant would hand rows to another group's user.
@@ -426,14 +891,19 @@ export async function importExpensesFromSheet(
       { groupId, rows: sheetExpenses.length },
       '[SYNC] Sheet import skipped: the group has no user to own the rows',
     );
-    return { inserted: 0, skippedNoOwner: sheetExpenses.length };
+    return { inserted: 0, skippedNoOwner: sheetExpenses.length, skippedBankAmbiguous: 0 };
   }
 
   let inserted = 0;
+  let skippedBankAmbiguous = 0;
   for (const row of sheetExpenses) {
     const parsed = sheetRowToKey(row);
     if (!parsed) continue;
     if (existingKeys.has(parsed.key)) continue;
+    if (hasNativeEdit(pinnedBankExpenses, row, parsed)) {
+      skippedBankAmbiguous++;
+      continue;
+    }
 
     database.expenses.create({
       group_id: groupId,
@@ -448,7 +918,7 @@ export async function importExpensesFromSheet(
     existingKeys.add(parsed.key); // guard against within-loop duplicates
     inserted++;
   }
-  return { inserted, skippedNoOwner: 0 };
+  return { inserted, skippedNoOwner: 0, skippedBankAmbiguous };
 }
 
 // ── Auto-sync with cooldown ──
@@ -490,16 +960,26 @@ type SyncNotifyMessage = {
   reply_markup?: { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> };
 };
 
-/** Report lines for sheet rows skipped on a foreign-key violation; empty when there are none. */
-function formatSkippedRows(skipped: SyncedExpense[]): string[] {
-  if (skipped.length === 0) return [];
-  const lines = [`\n⚠️ Пропущено (нет автора в базе): ${skipped.length}`];
-  // N+2 rule: show all if ≤12, otherwise 10 + "ещё N" (N≥3)
-  const maxVisible = skipped.length <= 12 ? skipped.length : 10;
-  for (const e of skipped.slice(0, maxVisible)) {
-    lines.push(`  ${fmtExpense(e.date, e.amount, e.currency, e.category, e.comment)}`);
+/** Report skipped rows using their actual reason, without claiming ambiguous bank rows were reconciled. */
+function formatSkippedRows(skipped: SkippedExpense[]): string[] {
+  const groups = [
+    { heading: '⚠️ Пропущено (нет автора в базе)', items: skipped.filter((row) => !row.reason) },
+    {
+      heading: '⚠️ Неоднозначные банковские строки — оставлены без изменений',
+      items: skipped.filter((row) => row.reason === 'ambiguous_bank_identity'),
+    },
+  ];
+  const lines: string[] = [];
+  for (const { heading, items } of groups) {
+    if (items.length === 0) continue;
+    lines.push(`\n${heading}: ${items.length}`);
+    // N+2 rule: show all if ≤12, otherwise 10 + "ещё N" (N≥3)
+    const maxVisible = items.length <= 12 ? items.length : 10;
+    for (const e of items.slice(0, maxVisible)) {
+      lines.push(`  ${fmtExpense(e.date, e.amount, e.currency, e.category, e.comment)}`);
+    }
+    if (items.length > maxVisible) lines.push(`  ...и ещё ${items.length - maxVisible}`);
   }
-  if (skipped.length > maxVisible) lines.push(`  ...и ещё ${skipped.length - maxVisible}`);
   return lines;
 }
 
@@ -566,8 +1046,11 @@ function buildAutoSyncExpensesMessage(result: SyncResult, cacheKey: string): Syn
   ];
   for (const section of sections) renderSyncSection(section, cacheKey, lines, buttons);
 
-  // Skipped rows alone never trigger a notice (ensureFreshExpenses): they recur on every sync.
+  // Unresolved rows alone never trigger a notice (ensureFreshExpenses): they recur on every sync.
   lines.push(...formatSkippedRows(result.skipped));
+  if (result.retainedBank.length)
+    lines.push(`
+⏳ Ожидают сверки с таблицей: ${result.retainedBank.length}`);
 
   const text = lines.join('\n');
   if (buttons.length > 0) {
@@ -683,6 +1166,51 @@ export async function handleSyncCommand(
   }
 }
 
+interface ExpenseRollback {
+  groupId: number;
+  plan: ReturnType<typeof prepareBankProposalRollback>;
+  protectedIds: Set<number>;
+  proposalIds: Set<number>;
+}
+
+function clearOrdinaryRollbackExpenses(groupId: number, proposalIds: Set<number>): void {
+  if (proposalIds.size === 0) {
+    database.expenses.deleteAllByGroupId(groupId);
+    return;
+  }
+  for (const current of database.expenses.findByGroupId(groupId, 100000)) {
+    if (!proposalIds.has(current.id)) database.expenses.delete(current.id);
+  }
+}
+
+function restoreExpenseSnapshot(context: ExpenseRollback, expense: ExpenseSnapshot): void {
+  const { groupId, plan, protectedIds, proposalIds } = context;
+  if (expense.group_id !== groupId) throw new Error('Snapshot belongs to another group');
+  const archivedCurrent = plan
+    .get(expense.expense_id)
+    ?.find((entry) => entry.currentExpenseId !== null)?.currentExpenseId;
+  const currentId =
+    archivedCurrent ?? (proposalIds.has(expense.expense_id) ? expense.expense_id : null);
+  if (currentId !== null && protectedIds.has(currentId)) return;
+  const data = {
+    group_id: expense.group_id,
+    user_id: expense.user_id,
+    date: expense.date,
+    category: expense.category,
+    comment: expense.comment || '',
+    amount: expense.amount,
+    currency: expense.currency,
+    eur_amount: expense.eur_amount,
+  };
+  let restoredId: number;
+  if (currentId !== null && database.expenses.findById(currentId)) {
+    // A confirmed sheet row keeps its identity when older fields are restored.
+    updatePreservedExpense(groupId, currentId, data);
+    restoredId = currentId;
+  } else restoredId = database.expenses.create(data).id;
+  restoreBankProposalRollback(plan, expense.expense_id, groupId, restoredId);
+}
+
 /**
  * Handle /sync rollback — restore expenses from the latest snapshot
  */
@@ -708,20 +1236,12 @@ async function handleSyncRollback(groupId: number): Promise<void> {
     const budgets = database.syncSnapshots.getBudgetSnapshots(latest.snapshotId);
 
     database.transaction(() => {
-      database.expenses.deleteAllByGroupId(groupId);
-
-      for (const expense of expenses) {
-        database.expenses.create({
-          group_id: expense.group_id,
-          user_id: expense.user_id,
-          date: expense.date,
-          category: expense.category,
-          comment: expense.comment || '',
-          amount: expense.amount,
-          currency: expense.currency,
-          eur_amount: expense.eur_amount,
-        });
-      }
+      const plan = prepareBankProposalRollback(groupId, expenses);
+      const protectedIds = protectedBankProposalExpenseIds(groupId);
+      const proposalIds = bankProposalExpenseIds(groupId);
+      clearOrdinaryRollbackExpenses(groupId, proposalIds);
+      const rollback = { groupId, plan, protectedIds, proposalIds };
+      for (const expense of expenses) restoreExpenseSnapshot(rollback, expense);
 
       const mgr = getBudgetManager();
       for (const budget of budgets) {

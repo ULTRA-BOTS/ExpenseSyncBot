@@ -5,7 +5,7 @@
 
 import type { Database as SqliteDb } from 'bun:sqlite';
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { database } from '../../database';
+import { DatabaseService, database } from '../../database';
 import { BudgetRepository } from '../../database/repositories/budget.repository';
 import { ExpenseRepository } from '../../database/repositories/expense.repository';
 import { GroupRepository } from '../../database/repositories/group.repository';
@@ -91,6 +91,7 @@ const { auditAndRepairSpreadsheets } = await import('./reconnect');
 // ── Test infrastructure ──────────────────────────────────────────────────────
 
 let db: SqliteDb;
+let testService: DatabaseService;
 let groups: GroupRepository;
 let groupSpreadsheets: GroupSpreadsheetRepository;
 let expenses: ExpenseRepository;
@@ -99,6 +100,7 @@ let users: UserRepository;
 
 beforeAll(() => {
   db = createTestDb();
+  testService = new DatabaseService(db);
   groups = new GroupRepository(db);
   groupSpreadsheets = new GroupSpreadsheetRepository(db);
   expenses = new ExpenseRepository(db);
@@ -141,6 +143,10 @@ beforeEach(() => {
     expenses.findByGroupId(id, limit),
   );
   spyOn(database.budgets, 'findByGroupId').mockImplementation((id) => budgets.findByGroupId(id));
+  spyOn(database.expenses, 'findById').mockImplementation((id) => expenses.findById(id));
+  spyOn(database, 'queryAll').mockImplementation(testService.queryAll.bind(testService));
+  spyOn(database, 'exec').mockImplementation(testService.exec.bind(testService));
+  spyOn(database, 'transaction').mockImplementation(testService.transaction.bind(testService));
 });
 
 // Default Expenses-tab headers used when the "new spreadsheet" is read by
@@ -323,8 +329,11 @@ describe('auditAndRepairSpreadsheets — integration', () => {
     mockSpreadsheetsCreate.mockResolvedValue({
       data: { spreadsheetId: 'NEW-2026', spreadsheetUrl: 'https://docs.google.com/d/NEW-2026' },
     });
-    // appendExpenseRows reads Expenses!1:1 first to discover headers
+    // appendExpenseRows reads Expenses!1:1 first to discover headers.
     mockValuesGet.mockResolvedValue({ data: { values: [DEFAULT_HEADERS] } });
+    mockValuesAppend.mockResolvedValueOnce({
+      data: { updates: { updatedRange: 'Expenses!A2:F3', updatedRows: 2 } },
+    });
 
     const result = await auditAndRepairSpreadsheets(group);
 
@@ -532,3 +541,84 @@ describe('auditAndRepairSpreadsheets — integration', () => {
     expect(groupSpreadsheets.getByYear(group.id, 2025)).toBe('LOST-2025');
   });
 });
+
+for (const lostYear of [2025, 2026]) {
+  test(`repair ${lostYear} selects a cross-year-edited bank expense by its original sheet pin`, async () => {
+    const seeded = seedGroupWithSpreadsheets({
+      telegramId: -991,
+      spreadsheets: [
+        { year: 2025, id: 'SHEET-2025' },
+        { year: 2026, id: 'SHEET-2026' },
+      ],
+    });
+    if (!seeded.group) throw new Error('Missing synthetic group');
+    const group = seeded.group;
+    const bankExpense = expenses.create({
+      group_id: group.id,
+      user_id: seeded.userId,
+      date: '2025-12-03',
+      category: 'Tools',
+      comment: 'Pinned bank expense',
+      amount: 20,
+      currency: 'EUR',
+      eur_amount: 20,
+    });
+    expenses.create({
+      group_id: group.id,
+      user_id: seeded.userId,
+      date: '2025-11-15',
+      category: 'Other',
+      comment: 'Ordinary 2025 expense',
+      amount: 7,
+      currency: 'EUR',
+      eur_amount: 7,
+    });
+    const batch = Number(
+      db
+        .query("INSERT INTO bank_proposal_batches(group_id,period_key) VALUES(?,'cross-year')")
+        .run(group.id).lastInsertRowid,
+    );
+    const proposalId = Number(
+      db
+        .query(`INSERT INTO bank_proposal_items
+      (group_id,batch_id,candidate_key,merchant_key,payload_json,source_hash,status,expense_id,sheet_state,sheet_spreadsheet_id)
+      VALUES(?,?,'cross-year','synthetic','{}','synthetic','recorded',?,'synced','SHEET-2026')`)
+        .run(group.id, batch, bankExpense.id).lastInsertRowid,
+    );
+    mockSpreadsheetsGet.mockImplementation(async ({ spreadsheetId }) => {
+      if (spreadsheetId === `SHEET-${lostYear}`) throw makeNotFoundError(spreadsheetId);
+      return { data: {} };
+    });
+    mockSpreadsheetsCreate.mockResolvedValue({
+      data: { spreadsheetId: 'REPLACEMENT', spreadsheetUrl: 'https://example.test/replacement' },
+    });
+    mockValuesGet.mockResolvedValue({ data: { values: [DEFAULT_HEADERS] } });
+    mockValuesAppend.mockImplementation(async (request) => {
+      const args = request as { requestBody: { values: unknown[][] } };
+      const count = args.requestBody.values.length;
+      return {
+        data: { updates: { updatedRange: `Expenses!A2:G${count + 1}`, updatedRows: count } },
+      };
+    });
+    const result = await auditAndRepairSpreadsheets(group);
+    expect(result.recreated).toHaveLength(1);
+    expect(result.recreated[0]?.expensesCopied).toBe(1);
+    const appended = mockValuesAppend.mock.calls.flatMap(
+      ([request]) => (request as { requestBody: { values: unknown[][] } }).requestBody.values,
+    );
+    expect(appended).toHaveLength(1);
+    expect(appended[0]?.[2]).toBe(
+      lostYear === 2026 ? 'Pinned bank expense' : 'Ordinary 2025 expense',
+    );
+    const pin = db
+      .query<{ sheet_spreadsheet_id: string; sheet_state: string }, [number]>(
+        'SELECT sheet_spreadsheet_id,sheet_state FROM bank_proposal_items WHERE id=?',
+      )
+      .get(proposalId);
+    expect(pin).toEqual({
+      sheet_spreadsheet_id: lostYear === 2026 ? 'REPLACEMENT' : 'SHEET-2026',
+      sheet_state: 'synced',
+    });
+    expect(expenses.findByGroupId(group.id, 100)).toHaveLength(2);
+  });
+}

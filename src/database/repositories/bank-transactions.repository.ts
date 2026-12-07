@@ -1,5 +1,6 @@
 // Bank transaction storage — all read queries require group_id for isolation.
 import type { Database } from 'bun:sqlite';
+import { bankOriginalAmount } from '../../services/bank/subscription-data';
 import { resolvePeriodDates } from '../../utils/period';
 import type {
   BankTransaction,
@@ -82,6 +83,99 @@ function refreshTransferEvidence(
   return applyTransferEvidence(previous, incoming);
 }
 
+type RefreshableEvidence = Pick<
+  BankTransaction,
+  | 'account_id'
+  | 'date'
+  | 'time'
+  | 'amount'
+  | 'currency'
+  | 'sign_type'
+  | 'status'
+  | 'edit_in_progress'
+  | 'awaiting_comment'
+  | 'invoice_amount'
+  | 'invoice_currency'
+  | 'merchant'
+  | 'merchant_normalized'
+  | 'mcc'
+  | 'raw_data'
+> & { booked_at: string | null; booking_origin: 'live' | 'historical' };
+
+function canRefreshEvidence(current: BankTransaction, data: CreateBankTransactionData): boolean {
+  const refreshableStatus =
+    current.status === 'pending' ||
+    (current.status === 'skipped_reversal' &&
+      current.sign_type !== 'debit' &&
+      data.sign_type !== 'debit');
+  const lockedDebit =
+    (current.edit_in_progress || current.awaiting_comment) && data.sign_type === 'debit';
+  return (
+    refreshableStatus &&
+    current.matched_expense_id === null &&
+    current.matched_receipt_id === null &&
+    !lockedDebit
+  );
+}
+
+function evidenceFields(current: BankTransaction): RefreshableEvidence {
+  return {
+    account_id: current.account_id,
+    date: current.date,
+    time: current.time,
+    amount: current.amount,
+    currency: current.currency,
+    sign_type: current.sign_type,
+    status: current.status,
+    edit_in_progress: current.edit_in_progress,
+    awaiting_comment: current.awaiting_comment,
+    invoice_amount: current.invoice_amount,
+    invoice_currency: current.invoice_currency,
+    merchant: current.merchant,
+    merchant_normalized: current.merchant_normalized,
+    mcc: current.mcc,
+    raw_data: current.raw_data,
+    booked_at: current.booked_at ?? null,
+    booking_origin: current.booking_origin ?? 'historical',
+  };
+}
+
+function incomingEvidenceFields(current: BankTransaction, data: CreateBankTransactionData) {
+  const retired = data.sign_type !== 'debit';
+  return {
+    account_id: data.account_id ?? null,
+    date: data.date,
+    time: data.time ?? null,
+    amount: data.amount,
+    currency: data.currency,
+    sign_type: data.sign_type,
+    status: retired ? ('skipped_reversal' as const) : current.status,
+    edit_in_progress: retired ? 0 : current.edit_in_progress,
+    awaiting_comment: retired ? 0 : current.awaiting_comment,
+    invoice_amount: data.invoice_amount ?? null,
+    invoice_currency: data.invoice_currency ?? null,
+    merchant: data.merchant ?? null,
+    merchant_normalized: data.merchant_normalized ?? current.merchant_normalized,
+    mcc: data.mcc ?? null,
+  };
+}
+
+function economicFacts(row: RefreshableEvidence): string {
+  return JSON.stringify([
+    row.account_id,
+    row.date,
+    row.time,
+    row.amount,
+    row.currency,
+    row.sign_type,
+    row.merchant,
+    row.merchant_normalized,
+    row.mcc,
+    bankOriginalAmount(row),
+    row.booked_at !== null,
+  ]);
+}
+
 export class BankTransactionsRepository {
   constructor(private db: Database) {}
 
@@ -90,6 +184,110 @@ export class BankTransactionsRepository {
    */
   insertIgnore(data: CreateBankTransactionData): BankTransaction | null {
     return this.insert(data, 'DO NOTHING');
+  }
+
+  /** Refresh unlinked bank evidence while preserving booking time and accounting decisions. */
+  storeEvidence(
+    data: CreateBankTransactionData,
+    observedAt: string,
+    mode: 'live' | 'historical' = 'live',
+  ): BankTransaction | null {
+    return this.db.transaction(() => {
+      const inserted = this.insertIgnore(data);
+      const isBooked = this.hasExplicitHold(data.raw_data, false);
+      if (inserted) {
+        this.db
+          .query('UPDATE bank_transactions SET booked_at = ?, booking_origin = ? WHERE id = ?')
+          .run(isBooked ? observedAt : null, mode, inserted.id);
+        return this.storedEvidence(inserted.id);
+      }
+      const current = this.db
+        .query<BankTransaction, [number, string]>(
+          'SELECT * FROM bank_transactions WHERE connection_id = ? AND external_id = ?',
+        )
+        .get(data.connection_id, data.external_id);
+      if (!current || !canRefreshEvidence(current, data)) return null;
+      if (current.booked_at && !isBooked) return null;
+      const next = this.refreshedEvidence(current, data, observedAt, mode, isBooked);
+      const previous = evidenceFields(current);
+      if (JSON.stringify(next) === JSON.stringify(previous)) return null;
+      const revision =
+        (current.evidence_revision ?? 0) +
+        (economicFacts(next) === economicFacts(previous) ? 0 : 1);
+      this.updateEvidence(current.id, next, revision);
+      return this.storedEvidence(current.id);
+    })();
+  }
+
+  private storedEvidence(id: number): BankTransaction | null {
+    return this.db
+      .query<BankTransaction, [number]>('SELECT * FROM bank_transactions WHERE id = ?')
+      .get(id);
+  }
+
+  private hasExplicitHold(raw: string, held: boolean): boolean {
+    return (
+      this.db
+        .query<{ value: number }, [string, string, string]>(
+          "SELECT CASE WHEN json_valid(?) THEN json_type(?, '$.hold') = ? ELSE 0 END AS value",
+        )
+        .get(raw, raw, held ? 'true' : 'false')?.value === 1
+    );
+  }
+
+  private refreshedEvidence(
+    current: BankTransaction,
+    data: CreateBankTransactionData,
+    observedAt: string,
+    mode: 'live' | 'historical',
+    isBooked: boolean,
+  ): RefreshableEvidence {
+    const merged =
+      this.db
+        .query<{ raw: string }, [string, string, string, string]>(
+          'SELECT CASE WHEN json_valid(?) AND json_valid(?) THEN json_patch(?, ?) ELSE ?1 END AS raw',
+        )
+        .get(data.raw_data, current.raw_data, current.raw_data, data.raw_data)?.raw ??
+      data.raw_data;
+    const next = incomingEvidenceFields(current, data);
+    return {
+      ...next,
+      raw_data: merged,
+      booked_at: current.booked_at ?? (isBooked ? observedAt : null),
+      booking_origin:
+        mode === 'live' && this.hasExplicitHold(current.raw_data, true) && isBooked
+          ? 'live'
+          : (current.booking_origin ?? 'historical'),
+    };
+  }
+
+  private updateEvidence(id: number, next: RefreshableEvidence, revision: number): void {
+    this.db
+      .query(`UPDATE bank_transactions SET account_id = ?, date = ?, time = ?, amount = ?,
+      currency = ?, sign_type = ?, invoice_amount = ?, invoice_currency = ?, merchant = ?,
+      merchant_normalized = ?, mcc = ?, raw_data = ?, booked_at = ?, booking_origin = ?,
+      evidence_revision = ?, status = ?, edit_in_progress = ?, awaiting_comment = ? WHERE id = ?`)
+      .run(
+        next.account_id,
+        next.date,
+        next.time,
+        next.amount,
+        next.currency,
+        next.sign_type,
+        next.invoice_amount,
+        next.invoice_currency,
+        next.merchant,
+        next.merchant_normalized,
+        next.mcc,
+        next.raw_data,
+        next.booked_at,
+        next.booking_origin,
+        revision,
+        next.status,
+        next.edit_in_progress,
+        next.awaiting_comment,
+        id,
+      );
   }
 
   /** Reconcile transfer legs that an older sync may have stored as ordinary transactions. */
@@ -374,10 +572,66 @@ export class BankTransactionsRepository {
       .run(messageId, id);
   }
 
+  /** Claim the exact reviewed evidence before an automatic Telegram side effect. */
+  claimAutomaticCards(
+    connectionId: number,
+    candidates: readonly BankTransaction[],
+  ): BankTransaction[] {
+    return this.db.transaction(() => {
+      const claim = this.db.query<BankTransaction, [number, number, number]>(`
+        UPDATE bank_transactions SET card_delivery_state = 'sending'
+        WHERE id = ? AND connection_id = ? AND evidence_revision = ?
+          AND status = 'pending' AND sign_type = 'debit' AND card_delivery_state = 'pending'
+          AND telegram_message_id IS NULL AND matched_expense_id IS NULL AND matched_receipt_id IS NULL
+          AND edit_in_progress = 0 AND awaiting_comment = 0
+          AND CASE WHEN json_valid(raw_data)
+            THEN COALESCE(json_type(raw_data, '$.hold'), 'null') != 'true' ELSE 0 END
+          AND NOT EXISTS (SELECT 1 FROM bank_accounts a WHERE a.connection_id = bank_transactions.connection_id
+            AND a.account_id = bank_transactions.account_id AND a.is_excluded = 1)
+          AND EXISTS (SELECT 1 FROM bank_connections bc JOIN groups g ON g.id = bc.group_id
+            WHERE bc.id = bank_transactions.connection_id AND bc.status = 'active' AND g.bank_cards_enabled = 1)
+        RETURNING *
+      `);
+      return candidates.flatMap((candidate) => {
+        const row = claim.get(candidate.id, connectionId, candidate.evidence_revision ?? 0);
+        return row ? [row] : [];
+      });
+    })();
+  }
+
+  /** Preserve delivery as a fact; replays cannot replace a completed result. */
+  finishAutomaticCards(
+    connectionId: number,
+    ids: readonly number[],
+    messageId: number | null,
+    summary: boolean,
+  ): void {
+    this.db.transaction(() => {
+      const finish = this.db.query(`
+        UPDATE bank_transactions SET card_delivery_state = ?,
+          telegram_message_id = CASE WHEN ? = 0 AND ? IS NOT NULL THEN ? ELSE telegram_message_id END,
+          card_summary_message_id = CASE WHEN ? = 1 THEN ? ELSE card_summary_message_id END
+        WHERE id = ? AND connection_id = ? AND card_delivery_state = 'sending'
+      `);
+      for (const id of ids) {
+        finish.run(
+          messageId === null ? 'unknown' : 'sent',
+          summary ? 1 : 0,
+          messageId,
+          messageId,
+          summary ? 1 : 0,
+          messageId,
+          id,
+          connectionId,
+        );
+      }
+    })();
+  }
+
   setTelegramMessageId(id: number, messageId: number): void {
     this.db
       .query<void, [number, number]>(
-        "UPDATE bank_transactions SET telegram_message_id = ? WHERE id = ? AND status = 'pending'",
+        "UPDATE bank_transactions SET telegram_message_id = ?, card_delivery_state = 'sent' WHERE id = ? AND status = 'pending'",
       )
       .run(messageId, id);
   }

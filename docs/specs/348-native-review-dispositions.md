@@ -1,0 +1,54 @@
+# Issue 348: disposition of the completed native review
+
+## Status and provenance
+
+Every correction below is **addressed in integrated source, awaiting closing native verification**. This document is not release approval. The original review completed 12 required calls with no degraded role and reported P1/P2 findings. The later ordinary commit attempt was separately rejected by the global complexity hook; no hook, threshold or stamp was bypassed.
+
+Source: native run `a894f3de7e4d7ec4`, task 348 iteration 9, base `5d0d5d577a70e16eeae9a88c33671879686c808a`, tree `7811ba4af296a40d97347f02b9e73b5b7691cbac`, staged diff SHA-256 `3587b09f467838b7d305eb0bc717ce3f0ac1119100f1796d47aab209746b5427`. Home artifacts: `/tmp/finbot-348-staged-native-20261206.json`, `/tmp/finbot-348-review-detail-9.txt` (part 1), `/tmp/finbot-348-review-part2.txt`, `/tmp/finbot-348-review-part3.txt`.
+
+Part numbers identify those actual transcript parts. Role abbreviations: UX = `Sol [ux]`, C = `Sol-correctness [correctness]`, S = `Sol-consistency [consistency]`, Q = `Sol-quality [quality]`. Locations are original reviewed lines. Duplicate reports are grouped. Current functions and regression names identify each correction after refactoring.
+
+## Original findings
+
+| Cluster | Original part / role / location | Current correction and regression |
+|---|---|---|
+| Competing bank ownership | 1/C/P1, `src/bot/commands/sync.ts:430` | `BankRowAmbiguities` resolves connected conflicts before row writes. Delivery tests cover two edited rows competing for one bank owner in both orders and transitive ambiguity. |
+| Spreadsheet replacement pins | 1/C/P1 + UX/P2, `reconnect.ts:182`; 2/S/P1 `proposal-sheet-delivery.ts:416`, Q/P2 `:420` | `auditAndRepairSpreadsheets` and `bindBankProposalSheetReplacement` select/rebind by confirmed sheet ownership. Repair integration tests rebuild either year after a cross-year date edit; unrelated pins remain intact. |
+| Debit corrected to credit/reversal | 1/C/P2 `bank-transactions.repository.ts:207`, S/P2 `:208` | `storeEvidence` / `refreshedEvidence` retire expense eligibility; callbacks use `isPendingDebit`. Evidence and legacy-confirm tests cover active edits and old/current buttons. |
+| Missing positive labels | 1/C + UX/P2, `scripts/replay-bank-proposals.ts:79` | `bindLabels`, `labelCoverage`, `summary` retain unresolved positives in the denominator and report incomplete coverage. Actual CLI test keeps a missing labelled source as a conservative miss. |
+| Connection-qualified labels | 1/S/P2 `replay-bank-proposals.ts:78`, Q/P2 `:77` | Labels accept connection identity; ambiguous IDs never choose the first row. CLI tests cover collisions, missing qualified sources and legacy IDs unique only within the supplied input. |
+| Exact EUR ownership | 1/S/P2, `src/bot/commands/sync.ts:220` | `matchExactRows` / `consumeExactMatch` precede native-bank fallback. Delivery tests retain exact ordinary EUR ownership in both sheet orders. |
+| Recovery during older sync read | 1/S/P2, `sync.ts:599` | `bankDeliveryVersions` protects delivery changes across the read. Delivery test interleaves an older sync snapshot with concurrent push recovery. |
+| Reconnect duplicate import | 1/Q/P1, `reconnect.ts:458` | `importExpensesFromSheet` reconciles bank ownership before inserting. Delivery test covers lost append response, date edit and reconnect without a second expense. |
+| Invalid enablement calendar | 1/Q/P2, `scripts/set-bank-proposals-mode.ts:25` | `validCalendarDate` requires a finite instant and exact round-trip. Mode CLI tests reject impossible dates before changing settings; real past leap day remains valid. |
+| Misleading sync summary | 1/UX/P2, `sync.ts:640` | `syncExpenses` retains unresolved bank counts; `formatSyncResult` distinguishes processed rows from local totals. Delivery test keeps an unknown expense without claiming an empty database. |
+| Invoice pair corruption | 2/C + Q/P2, `proposal-bootstrap.ts:257` | `preserveExistingInvoice`, `conflictingInvoice`, `importTransaction` treat amount/currency as one pair. Bootstrap tests fill partial pairs coherently, preserve complete runtime pairs and reject conflicting complete pairs. |
+| Timestamp ordering | 2/Q/P2 `proposal-bootstrap.ts:278`; C + S + UX/P2 `:298` | `applyBaseline` normalizes timestamps and compares instants. Bootstrap tests prove older offset series, hints and feedback cannot replace newer decisions. |
+| Historical FX year bound | 2/Q + S/P2, `proposal-fx.ts:139` | `periodFor` rejects unsupported years before coverage/network work. FX tests cover 0000/0001/0099/1899/10000 inputs with zero coverage queries and requests. |
+| Third Claude credential | 2/Q + C + S/P2, `merchant-lookup.ts:300` | `getMerchantEvidence` and `nativeRequest` recognize every credential supported by the Claude client. Category test exercises token-three-only uncached native research. |
+| Editing source remains actionable | 2/C/P2, `subscription-detection.ts:318` | `actionable` excludes both edit states from live/monthly claims. Detector tests combine an edited and eligible debit without creating an unrecordable residual. |
+| Inconsistent merchant suppression | 2/S/P2, `subscription-detection.ts:279` | `baseCandidate` carries a common suppression identity; raw recurrence identity stays separate. Repository regression suppresses both subscription and monthly views of an approved alias. |
+| Unicode merchant history | 2/S/P2, `category-ranking.ts:55` | `normalizedName`, `historyFacts`, `confirmedHistory` normalize both sides and count linked expenses once. Category regression covers Cyrillic without MCC. |
+| Private descriptor lookup | 2/UX/P2, `merchant-lookup.ts:66` | `publicInput` rejects normalized/embedded identifiers before research. Parameterized category tests cover fragmented phones, punctuation, Unicode digits, IBAN/email/card descriptors with zero external calls. |
+| Fourth expense unreachable | 2/UX/P2, `proposal-card.ts:226` | `bankProposalMatchingExpenses`, `reviewControls`, `matchPageAvailable` paginate three match buttons. Card/callback tests reach option four and enforce source/page/group scope and callback byte limits. |
+| Recorded card uses stale accounting | 2/UX/P2, `proposal-card.ts:323` | `amountStatusLines` / `categoryLines` use the current linked same-group expense, displaying bank evidence separately. Tests cover Sheet amount/category edits and missing/foreign links. |
+| Eager database initialization | 3/all four roles/P2, `src/services/currency/converter.ts:11` | Persistence loads only inside `fetchExchangeRates`. Import-isolation tests execute credential-free conversion and the actual compiled/minified operator CLI; explicit snapshot hash stays unchanged, no application DB is created. |
+| Failed card blocks later delivery | 2/Q/P2 `proposal-service.ts:348`, S/P2 `:248` | `renderBoundCard` retires a permanently missing message with a guarded update; `deliverAutomaticBatch` isolates failures. Service tests cover deleted and transiently failing old cards followed by deliverable live/monthly batches. |
+
+Most bank filenames above are under `src/services/bank/`. Sync/reconnect are under `src/bot/commands/`; repository files under `src/database/repositories/`. Regression files: `proposal-sheet-delivery.test.ts`, `proposal-bootstrap.test.ts`, `proposal-fx.test.ts`, `category-ranking.test.ts`, `subscription-detection.test.ts`, `proposal-card.test.ts`, `proposal-service.test.ts`; repository and callback tests accompany their source. CLI/import regressions are `src/tooling/bank-proposal-validation.test.ts` and `src/tooling/bank-analysis-import-isolation.test.ts`.
+
+## Additional closures
+
+| Item | Origin | Implemented behavior and evidence |
+|---|---|---|
+| Legacy delivery after disabled collection | Also original native finding: 3/C/P2, `src/services/bank/sync-service.ts:815` | `syncExpenseTransactionsIfEnabled` selects eligible unsent pending evidence after enablement. Durable delivery claims distinguish success and uncertainty. Sync regressions cover disabled → collect → enabled → identical scrape, once-only delivery and uncertain card/summary attempts without blind replay. |
+| Manual purpose versus established subscription | Requirement audit | Exact owner answers stay scoped; inherited manual top-up purpose cannot hide a confirmed renewal or price change. `payment-purpose.test.ts` covers continuation, exact manual override, off-calendar top-ups and competing confirmed series. |
+| Concrete existing-series choice | Requirement audit | `relatedSeriesOptions`, `seriesControls`, callback navigation and `resolveSeriesChoice` make every series reachable through bounded pages. Group/topic/revision/source/current-detector checks and writes share a transaction. Tests cover fourth option, learned/persisted identities, forged/stale inputs, no expense writes and rollback on feedback failure. |
+| Bootstrap preview/apply parity | Real-data cutover audit | Both paths validate current sources; apply begins its write transaction before checks and revalidates before import. Conflicting amount/account/date/currency/direction cannot overwrite runtime evidence. Both notification settings must be off; eligible transfer notices are rejected. Donor: 46 tests/350 assertions, readonly snapshot and rollback checks. Inspector reports both switches. |
+| Off-cycle Same retains regular price | Integration check against the owner's 3rd/17th example | `followsSeriesCalendar` / `preservedSeriesPrice` use the selected calendar. Off-cycle Same retains regular price; an explicit scheduled amount change updates the gross baseline. Tests cover the next renewal, learned/persisted options with differing calendars, refunds, missing prior evidence, and a stale persisted January seed followed by an observed February cycle and a scheduled March price change. |
+
+## Evidence and remaining gates
+
+The preserved F/U/C/R/X corrections are identified by SHA-256 in the validation receipts. UI/tooling finding-specific RED/GREEN evidence is in [348-validation-ui-review-dispositions.md](348-validation-ui-review-dispositions.md). The combined baseline before the final picker/bootstrap/price follow-ups passed 6,955 isolated tests in 279 files, type-check, Biome and the actual global staged lint gate. These are historical baseline results; final combined verification belongs in [348-bank-proposal-validation.md](348-bank-proposal-validation.md).
+
+The original native result remains **failed**. A new native review must bind the final staged snapshot; its actual findings and normal commit hooks determine the next checkpoint. Private labels, seeds and input transactions remain immutable. Passing engineering gates does not supply the missing runtime-identity bootstrap or authorize either notification path. The operator handoff remains read-only with `rolloutGate: "not_evaluated"`.

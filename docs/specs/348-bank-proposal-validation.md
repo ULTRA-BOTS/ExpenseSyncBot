@@ -1,0 +1,306 @@
+# Issue 348 — subscription and month-end validation
+
+Status (2026-12-07): **the completed native review found blocking financial and validation defects; the latest integrated corrections passed 7,040 isolated tests and the required offline gates; closing native review remains pending. Live enablement remains disabled pending final source review and actual production-data gates**. This document contains aggregate findings only. Private transactions, amounts, account identifiers, receipt contents and evaluation fixtures are kept outside the repository.
+
+## What was checked
+
+The original read-only bank history request covered the selected window 2026-09-01 through 2026-12-04 for 12 accounts. Its 696 normalized bank transactions expanded into 1,050 movement legs; 1,039 legs belonged to the known accounts and 11 external counterpart legs were excluded. A transfer can have two legs, so the larger number does not represent extra purchases.
+
+The independent evaluation labels cover 2026-11-01 through 2026-12-03. The earlier September and October history is available to the detector, but proposals in that earlier period do not have complete independent labels and are not counted as correct. There are 101 reviewed labels, including 17 subscription charges supported by receipts or user-authored ledger entries and 42 ordinary purchases supported by independent receipts or ledger evidence. Other labels remain usage bills, plausible patterns or unresolved cases.
+
+The earlier 15-positive report grew to 17 only after an existing user-authored subscription entry was found for two previously pattern-only renewals. This is a change in evidence certainty, not a new bank-history fetch.
+
+A separate read-only request then added 2026-06-01 through 2026-08-31, extending the selected bank-history window to June–December. The target cohort, existing transaction identities, labels, reviewed seeds and thresholds were kept unchanged. Neither selected window establishes a bank retention limit or proves that all available history was examined. The metadata counts below describe the original September–December snapshot.
+
+## Frozen original-window benchmark
+
+The following table records the original v4 benchmark on the same November–December labelled cohort for every mode. The paired replay after the generic corrections reproduces the three-cycle and assisted rows, including their cohort proposal payloads. The two-cycle row remains an exploratory baseline, not the default acceptance mode.
+
+| Mode | Proposals in labelled period | Known subscription charges identified | Known ordinary purchases proposed as subscriptions | Proposals still unresolved |
+| --- | ---: | ---: | ---: | ---: |
+| Two observed cycles, plus explicit descriptor evidence | 17 | 11 / 17 | 0 / 42 | 6 |
+| Three observed cycles, plus explicit descriptor evidence | 11 | 8 / 17 | 0 / 42 | 3 |
+| Three cycles plus independently reviewed prior evidence | 16 | 13 / 17 | 0 / 42 | 3 |
+
+Across the original v4 September–December history, the corresponding proposal counts were 31, 14 and 19. The additional 14, 3 and 3 proposals precede the independently labelled period. They must not be counted as successful predictions.
+
+Zero observed errors on the 42 known ordinary purchases is not a precision guarantee. Unresolved proposals remain unresolved. Rules were refined using this same dataset; there is no independent holdout measurement.
+
+## Paired earlier-history experiment and generic corrections
+
+Adding the earlier history exposed a causal detector defect: a cold monthly chain could be interrupted by an older singleton carrying an unsupported longer-period hypothesis. The correction recognizes independently observed fixed-price calendar evidence while withholding the subscription identity. It does not choose the first competing stream, merge contracts, lower occurrence thresholds or relabel the cohort.
+
+All identification counts in this paired table refer to the fixed 2026-11-01–2026-12-03 labelled cohort. Zero newly unresolved proposals is a statement about that cohort, not every historical candidate.
+
+| Mode on the same extended input | Known subscription charges before correction | After correction | Known ordinary purchases proposed after correction | New unresolved proposals in the labelled cohort |
+| --- | ---: | ---: | ---: | ---: |
+| Three observed cycles plus explicit descriptor evidence | 5 / 17 | 8 / 17 | 0 / 42 | 0 |
+| Three cycles plus independently reviewed prior evidence | 12 / 17 | 13 / 17 | 0 / 42 | 0 |
+
+There were no newly lost known positives in the labelled cohort. Outside that cohort, the correction produced three additional calendar candidates. They remain unlabelled and are not counted as successful identification. In the exploratory two-cycle diagnostic, one earlier candidate was added and one withdrawn; neither change is a verified success.
+
+The original-window three-cycle and assisted cohort results and payloads remained unchanged. The four assisted identification gaps below remain unresolved. The paired outputs use the same input, label and seed files for each before/after comparison; the final detector implementation hash is `08a17ad8c916c351e095b097243597419e3dd0aa6a59a5db640e55ae4d9e52bf`.
+
+Synthetic controls also exposed a separate primary-path defect: dense daily same-price purchases could form accidental monthly chains. The generic correction requires an informative quiet calendar phase for unconfirmed learned evidence, using the existing calendar tolerance. It applies to established-series context and off-cycle feedback as well as direct detection. The focused controls reject daily and weekly purchase sequences and later extra debits, preserve separate monthly phases on the third and seventeenth, and keep explicit bank descriptions and direct confirmed renewals as independent evidence. An off-cycle hypothesis does not become confirmed history merely because the detector emitted it.
+
+This is a conservative heuristic, not proof of a subscription contract. Busy or overlapping same-price activity can remain unclassified. Calendar evidence can support a recurring-charge proposal while its relationship to a specific subscription stays unknown; recording that expense must not bind it to an arbitrary known series. Month-end residual accounting remains independent of subscription classification.
+
+### Meaning of the evidence-assisted mode
+
+Nine explicit seeds represent user-authored subscription history, paid subscription receipts or advance renewal notices that existed before the later decision. Each seed carries an observation date. The engine cannot use a seed before that date or use it to classify its own source debit.
+
+This is a separate scenario with reviewed evidence. It does not measure automatic mailbox parsing and must not be described as bank-only performance. The implementation accepts validated persisted evidence; importing an owner's existing history requires a separately validated, explicit bootstrap. No runtime mailbox integration is implied by this experiment.
+
+### Remaining identification gaps
+
+The four remaining assisted misses are:
+
+- Too few product-specific observations behind a shared app-store descriptor.
+- A plan change charged under a generic processor/provider descriptor.
+- A known service whose bank descriptor changed.
+- A subscription product first identified within the examined window, hidden behind a shared app-store descriptor; this is not a claim about its first-ever purchase.
+
+The bank fields do not safely distinguish all of these from one-off purchases at the first occurrence. Broad provider matching would also mix usage credits and unrelated app purchases. These are unresolved identification gaps, not accepted exceptions hidden from the gate.
+
+## Identification is separate from notification need
+
+The identification replay deliberately removes final expense links and does not pass current expenses to the detector. It measures whether the charge could be recognized as recurring, independently of whether the user had already recorded it.
+
+It cannot establish the recall of necessary expense prompts. The history is a final settled snapshot, not a timestamped log of bank arrival, hold transitions and user actions. Some labelled charges were recorded manually, and a later reconciliation repaired the ledger. The experiment cannot reconstruct whether a prompt would still have been needed at each actual arrival time. The four identification misses must therefore not be described as four definitely missed notifications.
+
+A separate current-state check uses the final supplied ledger and source links. It found nine merchant cards requiring reconciliation, zero immediately recordable cards and no already-linked transaction IDs included in residual amounts. Those monthly results were deeply equal across the four paired three-cycle/assisted runs on the original and extended inputs. Nineteen reviewed ambiguity hints make the uncertain sources reviewable. Without those known hints, the same leftovers could look like new spending; the result is not evidence that arbitrary manual aggregates can already be reconciled automatically.
+
+## Metadata observed in the original snapshot
+
+| Observed metadata | Coverage / interpretation |
+| --- | --- |
+| Explicit normalized hold state | 696 / 696 transactions; one authorization remained on hold |
+| Merchant object | 314 / 696 |
+| MCC | 313 / 696 |
+| Original invoice amount/currency | 221 / 1,050 movement legs |
+| Exact purchase reference on a currency conversion | 275 references |
+| Raw bank records | 1,185 records across account history responses |
+| Raw repeat-payment and automatic-transfer action fields | Present but null in every raw record; not recurring authorization proof |
+| Recurring agreement ID, card-network MIT subtype or RRN | Not exposed by the observed normalized feed |
+
+The data path must preserve hold state and original invoice currency. A generic UI status such as pending or confirmed is not bank settlement evidence. A confirmed row without a valid expense or receipt link requires reconciliation.
+
+Card-network recurring and merchant-initiated classifications documented for merchants are not automatically available in a consumer bank export. MCC describes merchant business activity and cannot establish a subscription product or personal spending category on its own.
+
+## Implemented financial and detection safeguards
+
+- Separate payment streams per connection, account, raw service descriptor, original currency and calendar anchor; multiple streams from one provider remain possible. Approved display aliases can group month-end totals without merging API credits into subscription evidence.
+- Calendar continuation can vary in price when the history is unambiguous. New variable-price phases among frequent unrelated purchases require stronger evidence.
+- Calendar month ends and small booking delays preserve the intended anchor. Monthly, quarterly, six-month and annual intervals are supported in synthetic scenarios. The real experiment uses selected September–December and June–December histories with a fixed November–December labelled cohort; it does not validate every longer billing period in real data.
+- Explicit whole-word subscription descriptions can produce a first-charge candidate without inventing a billing period. Weak substrings do not turn unrelated merchant names into subscription evidence.
+- Overlapping exact series matches retain an unknown relationship. A reviewed seed and a learned history merge only through the same series key or explicit shared source identity. Independent calendar evidence does not mutate those streams or invent a series key, anchor, baseline amount or billing period.
+- Changed amounts and off-cycle payments use factual wording. They do not assert an upgrade, downgrade or relationship to an arbitrarily selected existing series.
+- Source identity deduplication, real expense/receipt links, explicit refunds, holds and own-account transfers are handled before monetary aggregation. Explicit refund references work without a merchant description; an unresolvable currency relationship blocks the affected debit.
+- An ambiguous refund affects possible earlier debit sources, not all future renewals. It cannot silently erase later calendar evidence.
+- Month-end totals use one merchant/topic aggregate across accounts. A common original currency is retained; mixed currencies aggregate into EUR only with dated conversion evidence.
+- Already matched sources are marked and excluded from the amount. Recognizing a subscription alone does not prove a prompt was delivered or an expense was recorded.
+- The monthly threshold is strictly above USD 10 for the merchant total. Unknown FX leaves a blocked review with native amounts and a nullable aggregate rather than a guessed sum.
+- Actual linked bank settlement amounts take precedence over general quotes. Purchase and refund settlements are valued separately, so a refund at a different exchange rate cannot be approximated by prorating the original debit. Historical quotes must be dated on or before each cash movement, at most four calendar days earlier, and unambiguous.
+- The monthly key includes each residual source as a connection-qualified external identity, so identical external IDs from different connections cannot collide and late-booked debits can produce a new residual after a previous aggregate was recorded.
+- Possible existing manual expenses are checked in original invoice currency, actual bank settlement currency and unambiguous linked settlement representations. They remain reviewable and cannot be recorded again until resolved. An explicit new-expense resolution never overrides a real existing source link.
+- Original invoice fields are selected as complete pairs from one metadata level. Native monetary precision is preserved, including three-decimal currencies; USD and EUR totals retain cent precision. Gross subscription price remains separate from the expense residual after refunds.
+
+## Verification and rollout decision
+
+The focused detector checks passed **75 tests / 126 assertions** across the original 45-case suite, 15 financial representation regressions and 15 continuity/density regressions. The private report writer passed **3 tests / 11 assertions**, including replacement of an existing 0644 file and rejection of a destination symlink. Total focused detector/writer verification: **78 tests / 137 assertions**. These bounded files are not a full repository suite.
+
+The integrated source passed the approved non-test TypeScript and Biome checks; Biome checked 555 files without warnings or changes. Knip 6.51.1 reported the same 15 findings as the verified base, with zero introduced findings; its exit code 1 is retained, not described as a clean Knip run. Separately, the integrated Sheet sync/delivery file passed 55 tests / 531 assertions, including reversed and transitive row-order cases. At this earlier checkpoint, the full suite was blocked by the observed RunPod HTTP 402 and unavailable funding. The owner subsequently authorized clvm/home and CI; the completed full-suite result is recorded in the December 5 appendix below.
+
+Keep live enablement disabled. The independent sample still contains identifiable misses and unresolved products, and necessary-notification recall is not reconstructible from the available snapshot. The implementation and reviewed bootstrap contract can proceed through code review while the live gate remains held.
+
+## Reproducing the offline analysis
+
+Use a private input and a private output path outside the repository:
+
+```sh
+bun scripts/replay-bank-proposals.ts \
+  --input /private/bank-input.json \
+  --labels /private/subscription-labels.json \
+  --seeds /private/subscription-evidence-seeds.json \
+  --output /private/replay-report.json
+```
+
+The script does not access a database, a bank or Telegram. It emits aggregate counts to stdout and writes the detailed private report through a newly created 0600 temporary file and atomic replacement. An existing destination symlink is rejected, and replacement never writes through a final symlink target. Input, label, seed, detector implementation and replay-evaluator hashes are included. Every label remains in its cohort denominator; missing or ambiguous transaction identities are reported as incomplete coverage. Connection-qualified labels resolve only to that exact connection. Legacy unqualified labels resolve only when unique within the supplied input, with that limited scope stated explicitly. Do not commit the private fixtures or report.
+
+
+## 2026-12-05 owner feedback and revised detection
+
+The owner clarified that uncertainty belongs in the bot card; the owner can classify a
+source as subscription, manual top-up, one-off or unknown. Classification alone must
+not write expenses. A manual top-up is tracked without inferring a fixed billing date.
+Feedback is scoped to the bank connection, account, exact merchant descriptor and
+original currency. An explicit new subscription can supply evidence before its
+interval has been established. The owner also confirmed manual, irregular replenishment
+for the relevant telecom merchant. This confirmation is not retroactively counted
+as information available in the earlier historical replay.
+
+The revised detector allows one missing monthly cycle under a bounded fixed-price
+history and treats weak digital-service subscription suffixes, plausible provider
+description changes and new prices among established product streams as questions,
+not certain subscription contracts. Generic provider names cannot borrow the price
+range of unrelated API credit purchases.
+
+The same immutable 1,802-row input and 101 labelled examples were evaluated again.
+The cohort remains November 1 through December 3; these are candidate-identification
+counts (including questions), not proven successful notifications.
+
+| Mode | Known subscriptions reached | Ordinary purchases proposed | Known usage charges proposed | Other/uncertain candidates |
+| --- | ---: | ---: | ---: | ---: |
+| Bank history only | 15 / 17 | 0 / 42 | 0 / 5 | 4 |
+| With 9 previously reviewed series seeds | 17 / 17 | 0 / 42 | 0 / 5 | 4 |
+
+The same four remaining candidates comprise one usage-based recurring service bill,
+two plausible subscriptions and a manual replenishment clarified by the owner.
+Unlabelled earlier candidates have not been independently established as correct.
+The full-history counts are 70 bank-only proposals and 72 evidence-assisted proposals;
+those counts are not precision denominators. This is still a development dataset,
+not an untouched holdout. The current monthly snapshot has nine review-required
+cards, zero directly actionable cards and zero leakage of already linked IDs.
+
+Replay implementation hash: 7bfd7200be3ccc114fdae7c47f26ccf68322ca1a9603c44bedfe634769644cd4.
+The replay hash now includes the payment-purpose helper as well as the original
+detector/data/types files. Known usage charges are reported separately.
+
+Full isolated test suite on owner-approved clvm:
+`TEST_CONCURRENCY=6 nice -n 10 bun run test` — 276 files, 6,871 passed, 0 failed (60.75 seconds; completed December 5 at 22:06 UTC).
+TypeScript and Biome checks completed successfully. Review reproduced offset-timestamp ordering and annual-source reuse defects; both were corrected and covered with three additional regression tests. The subsequent replay retains the same cohort counts. The test gate uses CI or the
+approved server runner; RunPod is no longer required. The three initial full-suite
+failures were inaccurate Google Sheets test responses and an outdated credential
+allowlist expectation; the actual response validation remains enabled.
+
+Production's read-only inventory contained only 420 bank rows at inspection, versus
+1,802 movement legs in the historical research input. The historical projection uses
+bank-local days; the runtime normalizer can use UTC dates, so transplanting the
+pseudonymized projection without checking real identities and date normalization
+would not be safe. The private bootstrap now supports scoped owner feedback,
+including manual top-up decisions, and checks source identity before import.
+Neither this report nor passing offline tests proves that the actual target database
+has received the reviewed evidence. Keep live mode disabled until the real target
+preflight, import, post-import read-only reconciliation and release gates succeed.
+
+## 2026-12-06 integration and operator handoff
+
+The feature was integrated onto current main `5d0d5d577a70e16eeae9a88c33671879686c808a`
+without reverting the third Claude credential from PR 350. The original working tree
+and its native checkpoint remain preserved separately.
+
+Purpose and subscription-relation decisions now validate the current bank source before
+writing feedback or changing a subscription series. Failed relation saves leave no partial
+feedback or series change. That validation also applies after the owner has answered the
+purpose question; a later bank correction cannot make a stale card authoritative.
+
+The December 6 frozen candidate, before subsequent native-review corrections, passed the isolated full suite on clvm:
+`TEST_CONCURRENCY=6 nice -n 10 bun run test` — **277 files, 6,891 tests, zero failures**,
+exit 0, 64.71 seconds. `bun run type-check` completed with exit 0 after correcting an
+optional-property test fixture. `bun run lint` checked 558 files without changes or
+warnings; the changed test fixture was also checked after its correction.
+
+For that historical candidate, Knip 6.51.1 was run with both root and Mini App dependencies against the integration and
+an independent clean worktree at the actual main commit above. Each run exited 1 with
+the same 15 existing findings; no findings were introduced or removed. Neither run had
+a configuration-loader error. This is a baseline comparison, not a claim of clean Knip.
+
+The operator handoff supplies a read-only inspector for the actual stored production
+rows. Its execution is pinned to a clean reviewed commit and bundled-code digest; it
+exports aggregate diagnostics and hashes, never bank rows or merchant/account identifiers.
+The inspector and shell launcher were checked with five offline tests / twenty assertions,
+shell syntax validation, successful code-only preparation, and rejection of dirty or
+mismatched source before production contact. The public handoff contains no owner-specific
+merchant label.
+
+The native staged review of tree `7811ba4af296a40d97347f02b9e73b5b7691cbac` completed all **12 calls** (four roles over three diff passes), with no degraded roles. Its result was **failed**, with genuine financial, delivery, validation and card defects. A completed review is not release approval. The subsequent ordinary checkpoint commit was rejected by a separate global Rig complexity gate with **44 errors**. That gate is distinct from the passing Biome result above; no hook or threshold was bypassed.
+
+The full-suite, TypeScript, Biome and Knip results above are historical receipts for that candidate, not for the corrected integration.
+
+A separate donor corrected manual-payment feedback precedence: inherited manual top-up classification must not override a more specific confirmed subscription series from the same provider. Seven synthetic regressions passed. Replay on the same immutable input retained 15/17 bank-only and 17/17 evidence-assisted identification, 0/42 ordinary purchases, 0/5 usage charges, four unresolved candidates, and monthly 9 review-required / 0 actionable / 0 matched-source leakage. This is donor evidence, not a fresh evaluation of the final combined tree.
+
+Production inspection, evidence/feedback bootstrap, corrected native staged review, CI and stage QA remain separate gates. Neither passing source tests nor a successful read-only inspection authorizes live mode. Historical candidate recall and limitations remain as reported above; corrections do not create new ground truth.
+
+## 2026-12-07 corrected integration baseline
+
+The financial, validation/UI, provider/enrichment, repository and normalization corrections were combined on main `5d0d5d577a70e16eeae9a88c33671879686c808a`. The exact staged tree `9cd3f5db4dcffa8cb79ff081deff267e33e86976` is preserved in the private native checkpoint `961cf088066ab647c966d9f00b951adb9e48d287`. This checkpoint is not a normal reviewed release commit.
+
+This combined baseline passed the required isolated suite: **279 files / 6,955 tests / zero failures**, 66.22 seconds, using `TEST_CONCURRENCY=6 nice -n 10 bun run test`. TypeScript exited 0; Biome checked 561 files cleanly. The actual global Rig index check exited 0 with zero error-level findings and no incomplete gating analysis; four file-length warnings remain. No limits or configuration were changed. The staged diff secret scan found no leaks. Fresh Knip 6.51.1 runs on the combined baseline and a separate clean worktree at the same main commit each exited 1 with the same 15 findings and zero introduced findings.
+
+The hardened replay used unchanged input, 101 labels and nine reviewed seeds. All **101 labels resolve uniquely within that supplied input**, with zero missing or ambiguous labels. All labels use the legacy unqualified form, so this does not establish uniqueness outside the supplied input. The new evaluator retains unresolved labels in denominators rather than silently excluding them.
+
+All historical candidate payloads and the complete current-state result are deeply equal to the preceding core-refactor baseline. The labelled cohort remains **15/17** subscriptions reached from bank history, **17/17** with the reviewed seeds, **0/42** ordinary purchases proposed, **0/5** known usage charges proposed and **four unresolved candidates**. Month-end remains nine review-required cards, zero actionable cards and zero already-linked source IDs in residual totals.
+
+- Detector implementation SHA-256: `f4aa0cc5f2c81d78e14d0e01678d503a843493ed72e27929242d8dfd729560f7`.
+- Replay evaluator SHA-256: `050ad120fd94e71180533df8ea75d3d0682efc174cc1f658725362a0579aad26`.
+- Private report SHA-256: `45b206882be16056195f24ed4ff3408baa7e22e950bafaa3f6bbaf4eec95b2a0`.
+
+A subsequent requirement audit found one remaining bot interaction gap: when several existing subscription series are plausible, the person needs a bounded picker for the specific existing series, in addition to new/unknown choices. That follow-up is isolated from this preserved baseline. A separate bootstrap follow-up validates linked-row conflicts during dry run as well as apply and checks the legacy notification switch. The inspector now exposes that switch alongside proposal notifications; its ordinary and compiled isolated regression tests pass without database changes or app credentials. All follow-ups require final combined gates before the next native staged review. Production remains disabled; none of these development measurements proves zero future false prompts or arrival-time notification recall.
+
+## 2026-12-07 final bounded follow-ups
+
+The concrete existing-series picker, off-cycle price preservation, bootstrap preview/apply parity and inspector switch diagnostics are integrated. The picker retains New/Unknown/Back and reaches every existing series through bounded pages. Choosing Same outside the selected series' calendar preserves its regular price; an explicit scheduled amount-change answer can update the gross baseline. Bootstrap validates current bank facts in both preview and apply, retains coherent invoice pairs, rejects active notification paths and cannot replace newer runtime facts with conflicting archive rows.
+
+The original native findings are mapped by transcript part, role and original location to current functions and regression evidence in [348-native-review-dispositions.md](348-native-review-dispositions.md). Their status is addressed in source, awaiting closing native verification.
+
+Frozen patch SHA-256 receipts:
+
+- Existing-series picker: `e6718c6e68a0e91298af3d578342eacee431ab475b41bc50fd989c941edd347e`.
+- Off-cycle price delta: `ad5d31944f4a7d7877b4b1c34ce8821d463e17c560017e31efcfa0a7f8dc7ad1`.
+- Bootstrap parity: `ef7c0fd27096c7926fbd7fcac4374cc1c8ab444db791bbbe5d55bf90fd937efd`.
+- Inspector legacy-switch diagnostics: `e0eb45b17363ed5d4987e097e0242a630dfe77261807d10b06d0669b76eea023`.
+
+The preceding combined source at staged tree `ee19105c2c0064b3b80d854d883bbe18160245c4` passed the isolated project runner on clvm: **280 files / 7,017 tests / zero failures**, 65.78 seconds, using `TEST_CONCURRENCY=6 nice -n 10 bun run test`. Type-check exited 0. Project Biome checked **562 files** cleanly. An additional optional scripts-only Biome invocation processed zero files because the existing repository configuration excludes scripts; this is not counted as a passing check and no configuration was changed.
+
+The actual global staged Rig gate exited 0: zero errors, four file-length warnings, zero incomplete gating analyses. Its separate non-gating code-hygiene advisory has partial coverage. Complexity limits remain cognitive 15 / cyclomatic 20. Knip 6.51.1 on this final source reports the same 15 findings as the separately provisioned clean main baseline, with zero introduced or removed findings; both exit 1. The staged diff secret scan exited 0 with no leaks. Private engineering receipts are under `/tmp/finbot-348-final-gates-20261207-2zyi4tr4/` on clvm.
+
+The final hardened replay ran the actual CLI against the immutable 1,802-row input, 101 labels and nine seeds. The complete report equals the hardened baseline after excluding only the implementation hash and new `relatedSeriesOptions` metadata. Monetary values, source identities, classifications, coverage and all remaining payload fields are unchanged. Label coverage is 101/101 uniquely resolved in the supplied input, zero missing/ambiguous; all labels remain legacy-unqualified, so broader identity coverage is not implied. The labelled cohort remains **15/17 bank-only**, **17/17 evidence-assisted**, **0/42 ordinary purchases**, **0/5 usage charges**, and **four unresolved candidates**. Monthly results remain nine review-required cards, zero actionable cards and zero matched-source leakage.
+
+- Detector implementation for that snapshot SHA-256: `7d3c6c2e038ec85999cd546c8a892c7b0ab412cdc89c5328c7147d0055d42278`.
+- Evaluator SHA-256: `050ad120fd94e71180533df8ea75d3d0682efc174cc1f658725362a0579aad26`.
+- Private report for that snapshot SHA-256: `9366dfcff47e9141e3df2894eb238893288c051232290b69ed9f4723c3edb8b0`.
+
+A real launcher `--prepare` run built the current standalone inspector and verified its bundle without contacting production. Its manifest identifies the same detector implementation, explicitly reports the development checkout as dirty, and cannot authorize `--run`. The concrete execution command must pin the eventual clean ordinary reviewed commit.
+
+At that checkpoint, only documentation was updated after those combined source gates. The final staged snapshot still requires its own native review and normal commit hooks. Production enablement remains blocked on the distinct runtime-identity/data validation and release gates.
+
+## 2026-12-07 stale-calendar follow-up
+
+A targeted closing check found that a persisted January confirmation could outrank a more recent observed February regular charge when resolving a scheduled March amount change. The detector now carries the actual prior regular observation, the repository gives that current evidence precedence over a stale stored seed, and a unique Same callback reanalyses inside its transaction. The frozen four-file delta has SHA-256 `dcfd81ba39fbc83b3c975dedb0975e83874ff95830a241322576dd23bc722797`. Regression coverage includes unique and picker flows. The integrated calendar correction passed the isolated full suite at staged tree `d31e79d17bb534cd5187f4f891e9e754a5f48e52`: **280 files / 7,020 tests / zero failures**, 65.30 seconds. Type-check exited 0; Biome checked 562 files cleanly. The actual global staged Rig gate exited 0 with zero errors, four file-length warnings and zero incomplete gating analyses; the separate non-gating code-hygiene advisory remains partially covered. Knip 6.51.1 retains the same 15 baseline findings with no delta. The exact staged diff secret scan found no leaks. Receipts are under `/tmp/finbot-348-final-gates-20261207-qvh17bki/` on clvm.
+
+The final actual-CLI replay completed successfully against the unchanged input, labels and seeds. All report fields remain identical to the hardened baseline except the implementation hash and explicit existing-series option metadata. The same 15/17 bank-only, 17/17 evidence-assisted, 0/42 ordinary, 0/5 usage, four unresolved and monthly 9/0/0 results remain; label coverage is still 101/101 unique within the supplied input.
+
+- Current detector implementation SHA-256: `e019896f34d27250caa8b0730970e8a6e59e243b4cbc3eb5e1d9ddff0b89f644`.
+- Evaluator SHA-256: `050ad120fd94e71180533df8ea75d3d0682efc174cc1f658725362a0579aad26`.
+- Current private report SHA-256: `f73982d9eaca67e4ed09a846d040cf00a85818bdb82a094814d0b70328634cf0`.
+
+Only these documentation receipts were updated after the final source gates. The closing native review must bind the resulting exact staged snapshot. The ordinary reviewed commit and runtime-data release validation remain distinct prerequisites.
+
+## 2026-12-07 own-transfer and archived-credit safeguards
+
+The bootstrap now uses the runtime own-transfer path for canonical transfers, preserving quiet skipped semantics instead of creating pending expense evidence. It validates both transfer legs and their account scope. Before removing a current unlinked credit counterpart, preview and apply compare the archived amount, currency and runtime-aware date with the current bank row; the write transaction checks again immediately before cleanup. A concurrently changed counterpart rolls the entire operation back. Existing matched credit expenses remain preserved.
+
+The two bounded deltas are `ab20439e22b04ccde8ee3e8b5b61b272961a4d33843d746b49bef1c3196823b6` and `e9745c5371a88277dc44781325c7d6470ff9c360fe369dcb446a47d6d3675127`. Their combined source at tree `ecdab8df4c9a7906c16ea01d497d27d3cf7e386c` passed **280 files / 7,033 tests / zero failures** in 66.62 seconds. Type-check and project Biome passed. The actual global staged Rig gate has zero errors, four file-length warnings and zero incomplete gating analyses; configuration and limits are unchanged. Knip retains the same 15 baseline findings and the exact staged diff secret scan found no leaks. Engineering receipts are under `/tmp/finbot-348-final-gates-20261207-x89_1z0m/` on clvm.
+
+A fresh actual-CLI replay after both bootstrap changes completed in 8.97 seconds. The original input, 101 labels and nine reviewed seeds remained byte-identical. The full report SHA-256 is still `f73982d9eaca67e4ed09a846d040cf00a85818bdb82a094814d0b70328634cf0`; detector and evaluator hashes are unchanged from the preceding section. The same 15/17 bank-only, 17/17 evidence-assisted, 0/42 ordinary, 0/5 usage, four unresolved and monthly 9/0/0 results remain. These are cohort recognition and current-state results, not proof of arrival-time notification accuracy or an independent holdout.
+
+This section is a documentation-only change after those source gates. Native closing review is still pending: the normal automatic plan has no available required UX seat. An explicitly approved exception may preserve one ordinary checkpoint with review pending; such a checkpoint is not a clean native review, publication permission, production inspection or release approval. Runtime bootstrap reconciliation and live notification enablement remain separately gated.
+
+## 2026-12-07 canonical runtime replay and final calendar correction
+
+The canonical runtime projection contains 1,210 rows: 592 own transfers and 618 ordinary transactions. It preserves the same 101 reviewed labels and 17 positive charges, including the original cohort's boundary charge whose runtime date is October 31. The earlier 1,802-row research projection is retained for comparison; its movement rows and date conventions must not be copied directly into runtime storage.
+
+A canonical replay exposed a real calendar defect: a booking rollover could make the fallback for a missing cycle compare raw month numbers instead of the expected anchored calendar dates. The generic correction uses the same anchored calendar semantics as regular-cycle matching. The frozen two-file delta is `f48b18cbcd16cc8dcf3d694d008317ac039c2872ce7494c380d0b85b7370995d`. Its canonical comparison adds exactly the previously missed known renewal, removes no proposal, changes no existing proposal and leaves monthly results unchanged.
+
+The combined source at tree `bf3659173a5fd4aabc3e5aeed4de37bb0a0364cb` passed **280 files / 7,040 tests / zero failures**, 64.42 seconds. Type-check and project Biome passed. The actual global staged Rig gate has zero errors, four file-length warnings and zero incomplete gating analyses; limits and configuration were not changed. Knip remains exactly equal to the 15-finding main baseline. The staged secret scan passed. Receipts are under `/tmp/finbot-348-final-gates-20261207-2o_cgn7k/`.
+
+The actual CLI was then rerun from the combined source on unchanged canonical input, labels and nine original evidence anchors. Its entire report equals the frozen donor result: **15/17 bank-only**, **17/17 with independently supported prior evidence**, **0/42 ordinary purchases**, **0/5 usage bills**, and **four unresolved candidates**. All 101 connection-qualified labels resolve uniquely in the supplied input, with zero missing or ambiguous labels. The nine-anchor scenario is supported by existing receipt, subscription and billing-period provenance; an eight-seed variant aligned only to bank source days is an ablation, not the primary result. The historical nine-seed filename still contains “diagnostic” and does not define the evidence status. These measured scenarios do not establish an independent holdout or zero future false prompts.
+
+- Current detector implementation SHA-256: `dbed939fd8ca2a6bab153cac11bcc077c65be50573c44da1e0968c64da0fa83c`.
+- Canonical report SHA-256: `6995f2105a9deef55c704f52e693f2497aea8c6233984f948f87df1fe1973ac2`.
+- Evaluator SHA-256: `050ad120fd94e71180533df8ea75d3d0682efc174cc1f658725362a0579aad26`.
+- The repeated original research replay also retains its payloads and counts; only the implementation hash changed. Its new report SHA-256 is `06eec92672a8d973ab58fba9389c6f92d3700be3266bf34b331fa17a5acd186e`.
+
+A separate actual production inspection opened the database in read-only, query-only transaction mode and reported zero database changes. It observed 426 stored bank rows, 273 overlapping candidate rows and 937 missing candidate rows. There are 126 date-only divergences and no amount, currency, sign, account or invoice divergence; 85 same-group expense links are valid and none is dangling. Both notification paths are quiet, and migrations 060/061 are absent. A runtime bootstrap must preserve current rows and links, prepare only the missing rows, and pass target-bound validation. No import, migration, enablement or deployment has been performed by this inspection.
+
+Only this documentation receipt was changed after the combined source gates. The final snapshot still needs its own native closing review or an explicitly approved local checkpoint with review pending. Read-only reconciliation and benchmark success do not authorize rollout.
