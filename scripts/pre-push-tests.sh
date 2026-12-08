@@ -30,14 +30,27 @@ if [ "$preservation" -gt 0 ] && [ "$other" -eq 0 ]; then
   exit 0
 fi
 
+# Hooks export repository-local Git context. Clear it for the test process so temporary
+# fixture repositories cannot commit into the checkout being pushed. The parent hook keeps it.
+clear_git_context() {
+  git_context_vars=$(git rev-parse --local-env-vars)
+  for git_context_name in $git_context_vars; do
+    unset "$git_context_name"
+  done
+}
+
 r="$HOME/.agents/skills/server-offload/server-run"
 [ -x "$r" ] || r=$(command -v server-run) || r=
 if [ -n "$r" ]; then
+  clear_git_context
   exec "$r" --timeout 900 -- env TEST_CONCURRENCY=6 bun run test
 fi
 # The checkout may already be on an owner-approved worker.
 case "$(hostname -s 2>/dev/null || true)" in
-  clvm|home) exec env TEST_CONCURRENCY=6 nice -n 10 bun run test ;;
+  clvm|home)
+    clear_git_context
+    exec env TEST_CONCURRENCY=6 nice -n 10 bun run test
+    ;;
 esac
 echo 'pre-push: server-run is required for the full test suite; no local fallback' >&2
 exit 2
