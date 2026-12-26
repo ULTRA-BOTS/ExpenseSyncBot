@@ -29,12 +29,10 @@ const realEnv = await import('../../config/env');
 mock.module('../../config/env', () => ({ env: { ...realEnv.env, JEV_API_KEY: 'k' } }));
 
 const { database } = await import('../../database');
-const {
-  decodeTransactionMerchant,
-  likelyTransactionMerchant,
-  merchantGuessLine,
-  publicDescriptor,
-} = await import('./merchant-decoder');
+const { decodeTransactionMerchant, likelyTransactionMerchant, merchantGuessLine } = await import(
+  './merchant-decoder'
+);
+const { decodingKey, publicDescriptor } = await import('./merchant-descriptor');
 
 const tx = makeBankTransaction({ merchant: 'WLT*BGD 2411250915', mcc: 5812 });
 
@@ -54,6 +52,8 @@ test.each([
   ['PAYPAL *SPOTIFY 4029357733', 'PAYPAL *SPOTIFY'],
   ['SHOP 24', 'SHOP 24'],
   ['4111 1111 1111 1111', null],
+  ['SHOP ivan@example.com', null],
+  ['TRANSACTION IVAN PETROV', null],
   ['RS35 2600 0560 1001 6113 79', null],
 ])('publicDescriptor(%p) is %p', (raw, expected) => expect(publicDescriptor(raw)).toBe(expected));
 
@@ -82,10 +82,15 @@ test('a transfer without an industry code never reaches the web', async () => {
   expect(lookup).not.toHaveBeenCalled();
 });
 
-test('a failed ranking is retried next time and shows nothing', async () => {
+test('charges of one shop share a key whatever the order number', () => {
+  expect(decodingKey('WLT*BGD 2411250915', 5812)).toBe('wlt*bgd|5812');
+  expect(decodingKey('WLT*BGD 2512260101', 5812)).toBe('wlt*bgd|5812');
+});
+
+test('a failed ranking shows nothing and is not paid for again right away', async () => {
   ranked = [];
   await decodeTransactionMerchant(tx, 1);
   expect(likelyTransactionMerchant(tx, 1)).toBeNull();
   await decodeTransactionMerchant(tx, 1);
-  expect(jev).toHaveBeenCalledTimes(2);
+  expect(jev).toHaveBeenCalledTimes(1);
 });

@@ -30,7 +30,12 @@ import { AiDebugLogger, type AiDebugRunContext } from './debug-logger';
 import { reportAiFailureToAdmin } from './error-reporter';
 import type { Role } from './model-presets';
 import { findReasoningLeak } from './reasoning-leak';
-import { asksToTypeConfirmation, judgeReply, type ReplyVerdict } from './reply-judge';
+import {
+  asksToTypeConfirmation,
+  confirmationQuestion,
+  judgeReply,
+  type ReplyVerdict,
+} from './reply-judge';
 import { validateResponse } from './response-validator';
 import { rolesRoutingAppliesTo } from './role-routing';
 import {
@@ -401,7 +406,9 @@ export class ExpenseBotAgent {
     if (verdict === 'ok') return;
     logger.warn({ verdict, writeToolRan: this.writeToolRan }, '[AGENT] Reply asks a bad question');
     let needsButtons = verdict === 'typed_confirmation';
-    if (!this.writeToolRan) {
+    // Without time for a full round the re-run would replace the reply with a timeout error.
+    const timeLeft = RUN_DEADLINE_MS - (this.now() - this.trajectory.startedAt);
+    if (!this.writeToolRan && timeLeft > FINAL_ROUND_RESERVE_MS) {
       const retry = await this.rerunWithNote({
         messages,
         writer,
@@ -418,7 +425,7 @@ export class ExpenseBotAgent {
       needsButtons = asksToTypeConfirmation(answer.text);
     }
     if (!this.ctx.question && needsButtons) {
-      this.ctx.question = { question: 'Подтверждаешь?', options: ['Да', 'Нет'] };
+      this.ctx.question = { question: confirmationQuestion(answer.text), options: ['Да', 'Нет'] };
     }
   }
 
@@ -860,6 +867,15 @@ export class ExpenseBotAgent {
   ): Promise<{ entry: ExecutedToolCall; repeated: boolean; counted: boolean }> {
     logger.info(`[AGENT] Tool call: ${tc.name} ${JSON.stringify(input)}`);
     debugCtx?.logToolCall(tc.name, input);
+    if (this.ctx.question) {
+      // Whatever follows a question depends on its answer: nothing may be changed before it.
+      const result = {
+        success: false,
+        error: 'NOT executed: your question waits for an answer. End the turn.',
+      };
+      const entry = { id: tc.id, tool: tc.name, argsKey: canonicalJson(input), result };
+      return { entry, repeated: false, counted: false };
+    }
 
     writer.setToolLabel(tc.name, input);
     await writer.flush(true);

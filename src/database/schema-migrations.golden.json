@@ -706,7 +706,7 @@
       "type": "table",
       "name": "agent_questions",
       "tbl_name": "agent_questions",
-      "sql": "CREATE TABLE agent_questions (\n          id INTEGER PRIMARY KEY AUTOINCREMENT,\n          group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,\n          request TEXT NOT NULL,\n          question TEXT NOT NULL,\n          options_json TEXT NOT NULL,\n          answered INTEGER NOT NULL DEFAULT 0,\n          created_at TEXT NOT NULL DEFAULT (datetime('now'))\n        )"
+      "sql": "CREATE TABLE agent_questions (\n          id INTEGER PRIMARY KEY AUTOINCREMENT,\n          group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,\n          request TEXT NOT NULL,\n          question TEXT NOT NULL,\n          options_json TEXT NOT NULL,\n          answered INTEGER NOT NULL DEFAULT 0,\n          created_at TEXT NOT NULL DEFAULT (datetime('now'))\n        , requester_telegram_id INTEGER)"
     },
     {
       "type": "table",
@@ -785,6 +785,7 @@
     "061_bank_card_delivery",
     "062_create_chat_actions",
     "063_create_agent_questions",
-    "064_create_merchant_decodings"
+    "064_create_merchant_decodings",
+    "065_agent_questions_requester"
   ]
 }

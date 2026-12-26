@@ -64,7 +64,7 @@ async function transcribe(recording: Recording, group: Group): Promise<Transcrip
       { data, mimeType: recording.mimeType },
       { prompt: transcriptionPrompt(database.categories.getCategoryNames(group.id)) },
     );
-    if (transcript.text) return transcript;
+    if (/[\p{L}\p{N}]/u.test(transcript.text)) return transcript;
     await sendMessage('🎤 Не расслышал речь в записи.');
   } catch (err) {
     logger.error({ err }, '[VOICE] Transcription failed');

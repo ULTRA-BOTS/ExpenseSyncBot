@@ -53,6 +53,7 @@ export const READ_ONLY_TOOL_NAMES: Record<string, true> = {
   get_recurring_patterns: true,
   find_missing_expenses: true,
   web_search: true,
+  show_chart: true,
   ask_user: true,
 };
 

@@ -187,7 +187,7 @@ function proposalMerchantGuess(
   const own = sources.filter((tx) => item.payload.transactionIds.includes(tx.id));
   return isRenamed(own)
     ? null
-    : likelyMerchant(item.group_id, item.merchant_key, item.payload.merchantName);
+    : likelyMerchant(item.group_id, item.payload.merchantName, item.payload.mcc);
 }
 
 async function enrichItem(item: BankProposalItem, group: Group): Promise<void> {
@@ -203,7 +203,6 @@ async function enrichItem(item: BankProposalItem, group: Group): Promise<void> {
   if (!isRenamed(sources)) {
     await decodeMerchant({
       groupId: group.id,
-      merchantKey: item.merchant_key,
       merchantName: item.payload.merchantName,
       mcc: item.payload.mcc,
       amount: item.payload.amount,

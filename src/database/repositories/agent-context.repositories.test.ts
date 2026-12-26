@@ -24,11 +24,13 @@ test('actions are separated by topic, newest last, and old rows are pruned', () 
 
 test('a question is answered once and only in its own group', () => {
   const questions = new AgentQuestionsRepository(db);
-  const question = { request: 'убери', question: 'Какую?', options: ['A', 'B'] };
+  const question = { request: 'убери', question: 'Какую?', options: ['A', 'B'], requesterId: 5 };
   const id = questions.create(1, question);
-  expect(questions.claim(id, 2)).toBeNull();
-  expect(questions.claim(id, 1)).toEqual(question);
-  expect(questions.claim(id, 1)).toBeNull();
+  expect(questions.findOpen(id, 2)).toBeNull();
+  expect(questions.findOpen(id, 1)).toEqual(question);
+  expect(questions.claim(id)).toBe(true);
+  expect(questions.claim(id)).toBe(false);
+  expect(questions.findOpen(id, 1)).toBeNull();
 });
 
 test('decodings expire and stay inside the group', () => {

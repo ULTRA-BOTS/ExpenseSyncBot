@@ -228,6 +228,7 @@ export async function sendTableMessage(input: TableMessageInput): Promise<void> 
     'render_table: sending the table as <pre> text',
   );
   for (const text of buildPreTableMessages(input, tokens)) {
-    await sendMessage(text);
+    // sendMessage reports a failed delivery with null, not with an exception.
+    if (!(await sendMessage(text))) throw new Error('Telegram did not accept the table');
   }
 }

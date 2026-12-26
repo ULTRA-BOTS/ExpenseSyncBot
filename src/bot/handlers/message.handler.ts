@@ -728,7 +728,8 @@ export async function handleExpenseMessage(
   trackGroupAndMember(groupMessage);
 
   const userMessage: UserMessage = { ...groupMessage, user };
-  const awaited = await runStages(AWAITED_INPUT_STAGES, userMessage);
+  // A misheard number or an unrelated remark must not answer a prompt that waits for typed input.
+  const awaited = voice ? null : await runStages(AWAITED_INPUT_STAGES, userMessage);
   if (awaited !== null) return awaited;
 
   const strict = parseStrictLines(userMessage.text, group.default_currency);

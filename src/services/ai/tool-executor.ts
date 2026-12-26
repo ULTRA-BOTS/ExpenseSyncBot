@@ -22,7 +22,7 @@ import { getErrorMessage } from '../../utils/error';
 import { createLogger } from '../../utils/logger.ts';
 import { normalizeArrayParam, resolvePeriodDates } from '../../utils/period';
 import { pluralize } from '../../utils/pluralize';
-import { bankMerchantIdentity } from '../bank/subscription-data';
+import { decodingKey } from '../bank/merchant-descriptor';
 import { getBudgetManager } from '../budget-manager';
 import { evaluateCurrencyExpression } from '../currency/calculator';
 import { formatAmount, formatExchangeRatesForAI } from '../currency/converter';
@@ -1091,7 +1091,10 @@ function executeManageRecurringPatternSingle(
 
 // === Render tools ===
 
-function executeRenderTable(input: Record<string, unknown>, ctx: AgentContext): ToolResult {
+async function executeRenderTable(
+  input: Record<string, unknown>,
+  ctx: AgentContext,
+): Promise<ToolResult> {
   if (!ctx.sendTable) {
     return { success: false, error: 'Table sending not available in this context.' };
   }
@@ -1114,9 +1117,12 @@ function executeRenderTable(input: Record<string, unknown>, ctx: AgentContext): 
     };
   }
 
-  ctx
-    .sendTable({ title, markdown, caption })
-    .catch((err: Error) => logger.error({ err }, 'render_table: failed to send'));
+  try {
+    await ctx.sendTable({ title, markdown, caption });
+  } catch (err) {
+    logger.error({ err }, 'render_table: failed to send');
+    return { success: false, error: 'The table was NOT sent. Give the figures in text instead.' };
+  }
 
   return {
     success: true,
@@ -1127,10 +1133,8 @@ function executeRenderTable(input: Record<string, unknown>, ctx: AgentContext): 
 /** What a cryptic merchant probably is; guesses, so the AI must word them as such. */
 function merchantReadings(tx: BankTransaction, groupId: number) {
   if (!tx.merchant || tx.merchant_normalized) return {};
-  const guesses = database.merchantDecodings.find(
-    groupId,
-    bankMerchantIdentity(tx.merchant, tx.mcc),
-  );
+  const key = decodingKey(tx.merchant, tx.mcc);
+  const guesses = key ? database.merchantDecodings.find(groupId, key) : null;
   return guesses?.length ? { probable_merchant_guesses: guesses } : {};
 }
 

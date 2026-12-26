@@ -243,7 +243,10 @@ export async function syncBudgetsDiff(groupId: number): Promise<BudgetSyncResult
     return { ...EMPTY_SYNC_RESULT };
   }
 
-  const sheetBudgets = await readMonthBudget(conn, spreadsheetId, currentMonthAbbr);
+  // Budgets missing from the tab are deleted below, so a failed read must not pass for an empty tab.
+  const sheetBudgets = await readMonthBudget(conn, spreadsheetId, currentMonthAbbr, {
+    throwOnError: true,
+  });
 
   const result: BudgetSyncResult = {
     ...EMPTY_SYNC_RESULT,

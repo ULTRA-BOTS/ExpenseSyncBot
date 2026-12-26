@@ -26,7 +26,7 @@ import { sendMessage, withChatContext } from '../../services/bank/telegram-sende
 import { StatusWriter } from '../../services/receipt/status-writer';
 import { sendChartMessage } from '../../services/render/chart-message';
 import { sendTableMessage } from '../../services/render/table-message';
-import { escapeHtml, sanitizeHtmlForTelegram, stripAllHtml } from '../../utils/html';
+import { neutralizeHtml, sanitizeHtmlForTelegram, stripAllHtml } from '../../utils/html';
 import { createLogger } from '../../utils/logger.ts';
 import type { Ctx } from '../types';
 
@@ -211,20 +211,23 @@ const MAX_STORED_REQUEST_CHARS = 2000;
 /** Sends the agent's question with one button per option. */
 async function sendAgentQuestion(
   groupId: number,
+  requesterId: number,
   request: string,
   question: AgentQuestion,
 ): Promise<void> {
   const id = database.agentQuestions.create(groupId, {
     ...question,
     request: request.slice(0, MAX_STORED_REQUEST_CHARS),
+    requesterId,
   });
-  await sendMessage(escapeHtml(question.question), {
+  const sent = await sendMessage(neutralizeHtml(question.question), {
     reply_markup: {
       inline_keyboard: question.options.map((option, index) => [
         { text: option, callback_data: `ask:${id}:${index}` },
       ]),
     },
   });
+  if (!sent) throw new Error('The question was not delivered');
 }
 
 /**
@@ -313,7 +316,7 @@ async function handleAskWithAnthropic(
     const finalResponse = await agent.run(`${userName}: ${question}`, historyMessages, bot);
 
     if (agentCtx.question) {
-      await sendAgentQuestion(group.id, question, agentCtx.question);
+      await sendAgentQuestion(group.id, user.telegram_id, question, agentCtx.question);
       const { question: asked, options: choices } = agentCtx.question;
       persistAssistantReply(
         [finalResponse, `${asked} [${choices.join(' | ')}]`].filter(Boolean).join('\n\n'),

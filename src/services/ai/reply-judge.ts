@@ -4,6 +4,7 @@
  * is already in the conversation.
  */
 import { env } from '../../config/env';
+import { stripAllHtml } from '../../utils/html';
 import { createLogger } from '../../utils/logger.ts';
 import { askJev, type JevOptions, recordJevUsage } from './jev';
 
@@ -31,6 +32,13 @@ const REJECTIONS = ['typed_confirmation', 'typed_choice', 'needless_question'] a
 
 export function asksToTypeConfirmation(reply: string): boolean {
   return TYPED_CONFIRMATION.test(reply);
+}
+
+/** What the buttons confirm: the last question of the reply, else a general one. */
+export function confirmationQuestion(reply: string): string {
+  const sentences = stripAllHtml(reply).match(/[^.!?\n]+\?/g);
+  const last = sentences?.at(-1)?.trim();
+  return last && last.length <= 300 ? last : 'Подтверждаешь?';
 }
 
 export async function judgeReply(

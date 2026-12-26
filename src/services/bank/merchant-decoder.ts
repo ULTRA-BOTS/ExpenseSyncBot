@@ -8,49 +8,37 @@ import { env } from '../../config/env';
 import { database } from '../../database';
 import type { MerchantGuess } from '../../database/repositories/merchant-decodings.repository';
 import type { BankTransaction } from '../../database/types';
-import { escapeHtml } from '../../utils/html';
+import { neutralizeHtml } from '../../utils/html';
 import { createLogger } from '../../utils/logger.ts';
 import { askJev, recordJevUsage } from '../ai/jev';
 import { aiStreamRound, stripThinkingTags } from '../ai/streaming';
 import { getMccLabel } from './mcc-labels';
+import { decodingKey, publicDescriptor } from './merchant-descriptor';
 import { getMerchantEvidence } from './merchant-lookup';
-import { bankMerchantIdentity } from './subscription-data';
 
 const logger = createLogger('merchant-decoder');
 
 const KNOWN_TTL_MS = 90 * 86_400_000;
 /** Nothing proposed: the merchant may get a web page later, so look again soon. */
 const UNKNOWN_TTL_MS = 7 * 86_400_000;
+const FAILED_TTL_MS = 3_600_000;
+/** How long a card waits for the first decoding of its merchant. */
+const CARD_PATIENCE_MS = 12_000;
 const MIN_SHOWN_PROBABILITY = 0.5;
 const CONFIDENT_PROBABILITY = 0.85;
 const MODEL_TIMEOUT_MS = 20_000;
 
 const readingsSchema = z
   .array(z.object({ name: z.string().min(1).max(80), description: z.string().min(1).max(120) }))
-  .max(4);
+  .transform((readings) => readings.slice(0, 4));
 type Reading = z.infer<typeof readingsSchema>[number];
 
 interface DecodeInput {
   groupId: number;
-  merchantKey: string;
   merchantName: string;
   mcc: number | null;
   amount: number | null;
   currency: string;
-}
-
-/**
- * The part of a statement string that may leave the bot: order, card and phone numbers are cut.
- * Null when too little is left to search for.
- */
-export function publicDescriptor(raw: string): string | null {
-  const cleaned = raw
-    .normalize('NFKC')
-    .replace(/(?:\p{Nd}[\s\p{P}\p{S}]*){7,}/gu, ' ')
-    .replace(/\p{Nd}{4,}/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, '');
-  return (cleaned.match(/\p{L}/gu)?.length ?? 0) >= 3 ? cleaned : null;
 }
 
 /** Possible readings, from the public research and the model's own knowledge. */
@@ -142,13 +130,9 @@ async function rankReadings(
   });
 }
 
-/** Fills the stored guesses for a merchant once. Best-effort: a failure leaves the card as it was. */
-export async function decodeMerchant(input: DecodeInput): Promise<void> {
-  // Without an industry code the row may be a transfer to a person, whose name must not be searched.
-  if (!env.JEV_API_KEY || !input.mcc) return;
-  if (database.merchantDecodings.find(input.groupId, input.merchantKey)) return;
-  const descriptor = publicDescriptor(input.merchantName);
-  if (!descriptor) return;
+/** Researches and ranks once, and stores the outcome; a failure is retried after an hour. */
+async function decodeAndStore(input: DecodeInput, descriptor: string, key: string): Promise<void> {
+  let guesses: MerchantGuess[] | null = null;
   try {
     const lookup = await getMerchantEvidence({ merchantName: descriptor, mcc: input.mcc });
     const readings = await proposeReadings(
@@ -156,18 +140,41 @@ export async function decodeMerchant(input: DecodeInput): Promise<void> {
       getMccLabel(input.mcc),
       lookup.evidence?.summary,
     );
-    const guesses = readings.length ? await rankReadings(input, descriptor, readings) : [];
-    if (!guesses) return;
-    const ttl = guesses.length ? KNOWN_TTL_MS : UNKNOWN_TTL_MS;
-    database.merchantDecodings.save(
-      input.groupId,
-      input.merchantKey,
-      guesses,
-      new Date(Date.now() + ttl),
-    );
+    guesses = readings.length ? await rankReadings(input, descriptor, readings) : [];
   } catch (err) {
     logger.warn({ err }, 'Merchant decoding failed');
   }
+  const ttl = guesses ? (guesses.length ? KNOWN_TTL_MS : UNKNOWN_TTL_MS) : FAILED_TTL_MS;
+  const expiresAt = new Date(Date.now() + ttl);
+  database.merchantDecodings.save(input.groupId, key, guesses ?? [], expiresAt);
+}
+
+const inFlight = new Map<string, Promise<void>>();
+
+/**
+ * Fills the stored guesses for a merchant once. The card waits a few seconds at most; a slower
+ * decoding finishes in the background and shows up the next time the merchant is displayed.
+ */
+export async function decodeMerchant(input: DecodeInput): Promise<void> {
+  // Without an industry code the row may be a transfer to a person, whose name must not be searched.
+  const descriptor = publicDescriptor(input.merchantName);
+  const key = decodingKey(input.merchantName, input.mcc);
+  if (!env.JEV_API_KEY || !descriptor || !key) return;
+  if (database.merchantDecodings.find(input.groupId, key)) return;
+  const id = `${input.groupId}:${key}`;
+  let running = inFlight.get(id);
+  if (!running) {
+    running = decodeAndStore(input, descriptor, key)
+      .catch((err: unknown) => logger.error({ err }, 'Merchant decoding was not stored'))
+      .finally(() => inFlight.delete(id));
+    inFlight.set(id, running);
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const patience = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, CARD_PATIENCE_MS);
+  });
+  await Promise.race([running, patience]);
+  clearTimeout(timer);
 }
 
 /** A merchant already renamed by an approved rule needs no guess. */
@@ -178,7 +185,6 @@ export async function decodeTransactionMerchant(
   if (!tx.merchant || tx.merchant_normalized) return;
   await decodeMerchant({
     groupId,
-    merchantKey: bankMerchantIdentity(tx.merchant, tx.mcc),
     merchantName: tx.merchant,
     mcc: tx.mcc,
     amount: tx.amount,
@@ -193,10 +199,11 @@ function letters(value: string): string {
 /** The default reading, when it is likely enough and says more than the bank string does. */
 export function likelyMerchant(
   groupId: number,
-  merchantKey: string,
   merchantName: string,
+  mcc: number | null,
 ): MerchantGuess | null {
-  const best = database.merchantDecodings.find(groupId, merchantKey)?.[0];
+  const key = decodingKey(merchantName, mcc);
+  const best = key ? database.merchantDecodings.find(groupId, key)?.[0] : undefined;
   if (!best || best.probability < MIN_SHOWN_PROBABILITY) return null;
   return letters(best.name) === letters(merchantName) ? null : best;
 }
@@ -206,10 +213,10 @@ export function likelyTransactionMerchant(
   groupId: number,
 ): MerchantGuess | null {
   if (!tx.merchant || tx.merchant_normalized) return null;
-  return likelyMerchant(groupId, bankMerchantIdentity(tx.merchant, tx.mcc), tx.merchant);
+  return likelyMerchant(groupId, tx.merchant, tx.mcc);
 }
 
 export function merchantGuessLine(guess: MerchantGuess): string {
   const lead = guess.probability >= CONFIDENT_PROBABILITY ? 'Скорее всего, это' : 'Кажется, это';
-  return `🔎 ${lead} <b>${escapeHtml(guess.name)}</b> — ${escapeHtml(guess.description)}`;
+  return `🔎 ${lead} <b>${neutralizeHtml(guess.name)}</b> — ${neutralizeHtml(guess.description)}`;
 }

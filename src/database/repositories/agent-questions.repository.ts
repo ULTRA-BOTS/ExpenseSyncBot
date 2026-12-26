@@ -11,6 +11,8 @@ export interface AgentQuestion {
 export interface StoredAgentQuestion extends AgentQuestion {
   /** The user's message that led to the question; a chat without history has no other copy. */
   request: string;
+  /** Only this person's press counts. */
+  requesterId: number;
 }
 
 const optionsCodec = jsonCodec(z.array(z.string()));
@@ -20,21 +22,31 @@ export class AgentQuestionsRepository {
 
   create(groupId: number, question: StoredAgentQuestion): number {
     const row = this.db
-      .query<{ id: number }, [number, string, string, string]>(
-        `INSERT INTO agent_questions (group_id, request, question, options_json) VALUES (?, ?, ?, ?)
+      .query<{ id: number }, [number, string, string, string, number]>(
+        `INSERT INTO agent_questions (group_id, request, question, options_json, requester_telegram_id)
+         VALUES (?, ?, ?, ?, ?)
          RETURNING id`,
       )
-      .get(groupId, question.request, question.question, JSON.stringify(question.options));
+      .get(
+        groupId,
+        question.request,
+        question.question,
+        JSON.stringify(question.options),
+        question.requesterId,
+      );
     if (!row) throw new Error('Failed to create agent question');
     return row.id;
   }
 
-  /** Marks the question answered; null when it is unknown, foreign or already answered. */
-  claim(id: number, groupId: number): StoredAgentQuestion | null {
+  /** An open question of the group; null when it is unknown, foreign or already answered. */
+  findOpen(id: number, groupId: number): StoredAgentQuestion | null {
     const row = this.db
-      .query<{ request: string; question: string; options_json: string }, [number, number]>(
-        `UPDATE agent_questions SET answered = 1 WHERE id = ? AND group_id = ? AND answered = 0
-         RETURNING request, question, options_json`,
+      .query<
+        { request: string; question: string; options_json: string; requester_telegram_id: number },
+        [number, number]
+      >(
+        `SELECT request, question, options_json, requester_telegram_id FROM agent_questions
+         WHERE id = ? AND group_id = ? AND answered = 0`,
       )
       .get(id, groupId);
     return row
@@ -42,7 +54,19 @@ export class AgentQuestionsRepository {
           request: row.request,
           question: row.question,
           options: optionsCodec.parse(row.options_json),
+          requesterId: row.requester_telegram_id,
         }
       : null;
+  }
+
+  /** Marks the question answered; false when another press was first. */
+  claim(id: number): boolean {
+    return (
+      this.db
+        .query<{ id: number }, [number]>(
+          'UPDATE agent_questions SET answered = 1 WHERE id = ? AND answered = 0 RETURNING id',
+        )
+        .get(id) !== null
+    );
   }
 }

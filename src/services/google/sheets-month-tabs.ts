@@ -156,12 +156,14 @@ function parseBudgetLimit(cell: unknown): number {
 }
 
 /**
- * Read all budget rows from a monthly tab
+ * Read all budget rows from a monthly tab. A failed read returns no rows, which looks like an empty
+ * tab: a caller that deletes what the tab lacks must pass `throwOnError`.
  */
 export async function readMonthBudget(
   conn: GoogleConn,
   spreadsheetId: string,
   month: MonthAbbr,
+  options?: { throwOnError?: boolean },
 ): Promise<BudgetRow[]> {
   const auth = authClient(conn);
   const sheets = google.sheets({ version: 'v4', auth });
@@ -184,11 +186,13 @@ export async function readMonthBudget(
       .map(([category, limitStr, currencyStr]) => ({
         category: String(category).trim(),
         limit: parseBudgetLimit(limitStr),
-        currency: ((currencyStr as string | undefined)?.trim() || 'EUR') as CurrencyCode,
+        // Raw values: a cell may hold a number or a checkbox instead of a code.
+        currency: (String(currencyStr ?? '').trim() || 'EUR') as CurrencyCode,
       }))
       .filter((r) => r.category && !Number.isNaN(r.limit));
   } catch (err) {
     logger.error({ err }, `[SHEETS] readMonthBudget failed for ${month}`);
+    if (options?.throwOnError) throw err;
     return [];
   }
 }

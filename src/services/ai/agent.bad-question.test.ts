@@ -76,7 +76,7 @@ describe('bad questions', () => {
       const ctx = makeCtx({ isMention: true });
       await new ExpenseBotAgent('k', ctx).run('запиши кофе', [], bot);
       expect(mockAiStreamRound).toHaveBeenCalledTimes(2);
-      expect(ctx.question?.options).toEqual(['Да', 'Нет']);
+      expect(ctx.question).toEqual({ question: 'Удалить старый расход?', options: ['Да', 'Нет'] });
     } finally {
       globalThis.fetch = originalFetch;
       Object.assign(env, { JEV_API_KEY: originalKey });
@@ -91,6 +91,19 @@ describe('bad questions', () => {
     const onAction = mock((_summary: string) => {});
     await new ExpenseBotAgent('k', makeCtx({ isMention: true, onAction })).run('рсд', [], bot);
     expect(onAction.mock.calls).toEqual([['update_group_setting: Валюта: RSD']]);
+  });
+
+  test('nothing is changed after a question in the same round', async () => {
+    const ctx = makeCtx({ isMention: true });
+    mockExecuteTool.mockImplementation(async (name) => {
+      if (name === 'ask_user') ctx.question = { question: 'Это 300?', options: ['Да', 'Нет'] };
+      return { success: true, output: 'ok' };
+    });
+    mockToolCallRound('ask_user');
+    mockToolCallRound('add_expense');
+    mockStreamReturn(['']);
+    await new ExpenseBotAgent('k', ctx).run('триста кофе', [], bot);
+    expect(mockExecuteTool.mock.calls.map((call) => call[0])).toEqual(['ask_user']);
   });
 
   test('a turn that ends with a button question may have no text', async () => {

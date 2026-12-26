@@ -1,4 +1,4 @@
-// Migrations 062-064: what the bot already did in a chat, its button questions, decoded merchants.
+// Migrations 062-065: what the bot already did in a chat, its button questions, decoded merchants.
 import type { Migration } from './types';
 
 export const agentContextMigrations: Migration[] = [
@@ -45,6 +45,12 @@ export const agentContextMigrations: Migration[] = [
           PRIMARY KEY (group_id, merchant_key)
         );
       `);
+    },
+  },
+  {
+    name: '065_agent_questions_requester',
+    up: (db) => {
+      db.exec('ALTER TABLE agent_questions ADD COLUMN requester_telegram_id INTEGER');
     },
   },
 ];
