@@ -6,6 +6,7 @@ import type { CurrencyCode } from '../../config/constants';
 import { database } from '../../database';
 import { computeBudgetProgress } from '../../database/repositories/budget.repository';
 import type { Group, PendingExpense } from '../../database/types';
+import { recordChatAction } from '../../services/ai/chat-actions';
 import { sendMessage } from '../../services/bank/telegram-sender';
 import {
   convertCurrency,
@@ -15,6 +16,7 @@ import {
 } from '../../services/currency/converter';
 import { getExpenseRecorder, type RecordReceiptItem } from '../../services/expense-recorder';
 import { appendExpenseRows, type ExpenseRowData, googleConn } from '../../services/google/sheets';
+import { chatStorage } from '../../utils/chat-context';
 import { createLogger } from '../../utils/logger.ts';
 import { buildMiniAppUrl } from '../../utils/miniapp-url';
 import { silentSyncBudgets } from './budget-sync';
@@ -150,6 +152,14 @@ export async function saveExpenseBatch(
   // All sheets writes succeeded — commit to DB atomically
   commitExpensesToDb(groupId, userId, writes);
   logger.info(`[SAVE] ✅ Committed ${writes.length} expenses to DB`);
+
+  for (const e of writes) {
+    recordChatAction(
+      groupId,
+      chatStorage.getStore()?.threadId ?? null,
+      `expense saved from the user's message: ${e.date} | ${e.category} | ${e.amount} ${e.currency} | ${e.comment}`,
+    );
+  }
 
   // Check all affected budgets once and emit at most one alert message for this batch.
   await checkBudgetLimits(

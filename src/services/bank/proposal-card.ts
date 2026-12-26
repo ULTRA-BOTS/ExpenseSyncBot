@@ -2,10 +2,12 @@
 import Big from 'big.js';
 import type { CurrencyCode } from '../../config/constants';
 import type { BankProposalItem, BankProposalPayload } from '../../database/bank-proposals.types';
+import type { MerchantGuess } from '../../database/repositories/merchant-decodings.repository';
 import type { BankAccount, BankTransaction, Category, Expense } from '../../database/types';
 import { escapeHtml } from '../../utils/html';
 import { pluralize } from '../../utils/pluralize';
 import { formatAmount } from '../currency/converter';
+import { merchantGuessLine } from './merchant-decoder';
 import { bankOriginalAmount } from './subscription-data';
 import type { BankRelatedSeriesOption } from './subscription-types';
 
@@ -22,6 +24,7 @@ export interface ProposalCardInput {
   reviewExpensePage?: number;
   seriesPage?: number;
   sourcePage?: number;
+  merchantGuess?: MerchantGuess | null;
 }
 export interface ProposalCard {
   text: string;
@@ -552,6 +555,7 @@ export function buildBankProposalCard(input: ProposalCardInput): ProposalCard {
   const lines = [
     `<b>${cardTitle(payload)}</b>`,
     `<b>${escapeHtml(payload.merchantName.slice(0, 160))}</b> · ${index + 1} из ${input.items.length}`,
+    ...(input.merchantGuess ? [merchantGuessLine(input.merchantGuess)] : []),
     ...accountLines(input, item),
     '',
     ...amountStatusLines(item, recordedExpense),

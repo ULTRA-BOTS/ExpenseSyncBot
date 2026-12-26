@@ -160,6 +160,9 @@ describe('tool catalog order', () => {
       'get_recurring_patterns',
       'manage_recurring_pattern',
       'find_missing_expenses',
+      'web_search',
+      'show_chart',
+      'ask_user',
     ]);
   });
 });

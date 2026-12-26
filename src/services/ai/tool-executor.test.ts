@@ -724,7 +724,10 @@ describe('render_table', () => {
       { title: 'Расходы', markdown: table, caption: 'за март' },
       { ...ctx, sendTable },
     );
-    expect(result).toEqual({ success: true, output: 'Таблица будет отправлена в чат.' });
+    expect(result).toEqual({
+      success: true,
+      output: 'The table is sent to the chat. Do not repeat its rows in the text.',
+    });
     expect(sendTable).toHaveBeenCalledWith({
       title: 'Расходы',
       markdown: table,

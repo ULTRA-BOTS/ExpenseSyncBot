@@ -112,6 +112,13 @@ export async function sendPrivateChatRedirect(telegramId: number): Promise<void>
   }
 }
 
+/** A transcribed voice message standing in for the typed text */
+export interface VoiceText {
+  text: string;
+  /** Speech recognition itself was unsure of the wording */
+  uncertain: boolean;
+}
+
 /** Message in a configured group chat, resolved from the raw Telegram context */
 interface GroupMessage {
   ctx: Ctx['Message'];
@@ -182,10 +189,11 @@ function readGroupChat(ctx: Ctx['Message']): GroupChat | null {
 async function resolveGroupMessage(
   ctx: Ctx['Message'],
   bot: BotInstance,
+  voice?: VoiceText,
 ): Promise<GroupMessage | boolean> {
   const telegramId = ctx.from.id;
   const messageId = ctx.id;
-  const text = ctx.text;
+  const text = voice?.text ?? ctx.text;
   const username = ctx.from.username || ctx.from.firstName || 'Unknown';
 
   logger.info(`[MSG] Received message from user ${username} (${telegramId}): "${text}"`);
@@ -275,6 +283,12 @@ const GROUP_GATE_STAGES: Array<MessageStage<GroupMessage>> = [
   consumeBankWizardInput,
   requireCompletedSetup,
   consumeBankOtp,
+  enforceActiveTopic,
+];
+
+/** Speech never fills in bank credentials, one-time codes or a currency code */
+const VOICE_GATE_STAGES: Array<MessageStage<GroupMessage>> = [
+  requireCompletedSetup,
   enforceActiveTopic,
 ];
 
@@ -450,6 +464,21 @@ function parseStrictLines(
     return null;
   }
   return { lines, parsedLines };
+}
+
+/**
+ * Speech is prose more often than an expense line: "2 часа назад купил" also parses as an amount
+ * with a category. Only lines naming an existing category are recorded without the AI.
+ */
+function isSpokenExpense(
+  voice: VoiceText,
+  parsedLines: Array<ParsedExpense | null>,
+  groupId: number,
+): boolean {
+  if (voice.uncertain) return false;
+  return parsedLines.every(
+    (parsed) => parsed?.category && database.categories.exists(groupId, parsed.category),
+  );
 }
 
 /** Exact category match first, then fuzzy; a fuzzy hit rewrites parsed.category */
@@ -682,11 +711,12 @@ async function recordExpenses(
 export async function handleExpenseMessage(
   ctx: Ctx['Message'],
   bot: BotInstance,
+  voice?: VoiceText,
 ): Promise<boolean> {
-  const groupMessage = await resolveGroupMessage(ctx, bot);
+  const groupMessage = await resolveGroupMessage(ctx, bot, voice);
   if (typeof groupMessage === 'boolean') return groupMessage;
 
-  const gated = await runStages(GROUP_GATE_STAGES, groupMessage);
+  const gated = await runStages(voice ? VOICE_GATE_STAGES : GROUP_GATE_STAGES, groupMessage);
   if (gated !== null) return gated;
 
   const { group, telegramId } = groupMessage;
@@ -703,6 +733,7 @@ export async function handleExpenseMessage(
 
   const strict = parseStrictLines(userMessage.text, group.default_currency);
   if (!strict) return false;
+  if (voice && !isSpokenExpense(voice, strict.parsedLines, group.id)) return false;
 
   return await recordExpenses(userMessage, strict.lines, strict.parsedLines);
 }

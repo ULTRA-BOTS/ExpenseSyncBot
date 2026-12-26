@@ -10,6 +10,7 @@ import {
   bankCardIsCurrent,
   bankCardText,
 } from '../../../services/bank/legacy-card';
+import { likelyTransactionMerchant } from '../../../services/bank/merchant-decoder';
 import { editMessageText, sendMessage } from '../../../services/bank/telegram-sender';
 import { convertAnyToEUR, formatAmount } from '../../../services/currency/converter';
 import type { Ctx } from '../../types';
@@ -49,9 +50,19 @@ async function refreshChangedCard(
   const current = database.bankTransactions.findById(txId, groupId);
   await ctx.answerCallbackQuery({ text: 'Банк обновил данные. Проверь сумму и нажми ещё раз.' });
   if (!current || !isPendingDebit(current) || !ctx.message?.id) return;
-  await editMessageText(ctx.message.id, bankCardText(current, current.prefill_category ?? '—'), {
-    reply_markup: bankCardButtons(current),
-  });
+  await editMessageText(
+    ctx.message.id,
+    bankCardText(
+      current,
+      current.prefill_category ?? '—',
+      undefined,
+      false,
+      likelyTransactionMerchant(current, groupId),
+    ),
+    {
+      reply_markup: bankCardButtons(current),
+    },
+  );
 }
 
 // ─── Confirmation flow callbacks ──────────────────────────────────────────────

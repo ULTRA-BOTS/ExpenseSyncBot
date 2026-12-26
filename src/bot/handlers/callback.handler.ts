@@ -7,6 +7,7 @@ import { handleDevCallback } from '../commands/dev';
 import { handleSettingsCallback } from '../commands/settings';
 
 import type { BotInstance, Ctx } from '../types';
+import { handleAgentQuestionAnswer } from './callback/agent-question';
 import { BANK_ROUTES } from './callback/bank-routes';
 import { handleBudgetAction } from './callback/budget';
 import { handleCategoryAction } from './callback/category';
@@ -53,6 +54,7 @@ const ROUTES = new Map<string, RouteHandler>([
         answer: (text) => ctx.answerCallbackQuery(text ? { text } : undefined),
       }),
   ],
+  ['ask', handleAgentQuestionAnswer],
   ['feedback_cancel', handleFeedbackCancel],
   ['settings', ({ ctx, params }) => handleSettingsCallback(ctx, params)],
   ['setup', handleSetupChoice],

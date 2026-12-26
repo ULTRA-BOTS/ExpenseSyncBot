@@ -1,6 +1,8 @@
 // Extract the question text that follows a @botname mention. Kept as a leaf module so the
 // mention routing (src/bot/index.ts) stays testable without booting the whole bot.
 
+import type { TelegramMessage } from '@gramio/types';
+
 /**
  * Everything after the first "@<botUsername> " in `text`, or null when the bot is not mentioned.
  *
@@ -13,4 +15,17 @@ export function extractMentionQuestion(text: string, botUsername: string): strin
   const match = text.match(new RegExp(`@${botUsername}\\s+([\\s\\S]+)`, 'i'));
   const question = match?.[1]?.trim();
   return question ? question : null;
+}
+
+/** A recording has no text: it is addressed to the bot by a reply or by a mention in its caption. */
+export function isAddressedToBot(
+  message: Pick<TelegramMessage, 'caption' | 'reply_to_message'> | undefined,
+  botUsername: string | undefined,
+): boolean {
+  if (!message || !botUsername) return false;
+  const name = botUsername.toLowerCase();
+  return (
+    message.reply_to_message?.from?.username?.toLowerCase() === name ||
+    (message.caption?.toLowerCase().includes(`@${name}`) ?? false)
+  );
 }

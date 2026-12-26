@@ -512,6 +512,20 @@ const msg = await sendMessage('Get ID');
 
 For admin notifications (feedback, merchant rules) — use `sendDirect(chatId, text, options?)` from telegram-sender. No context needed, sends to a specific personal chat.
 
+### Asking the User — buttons only
+
+The agent never asks for a typed confirmation («напиши «да»»). A question that has to be asked goes through the `ask_user` tool: buttons, stored in `agent_questions`, callback `ask:<id>:<idx>`. An unambiguous request is carried out without a question. [reply-judge.ts](src/services/ai/reply-judge.ts) rejects a final reply that asks for typed confirmation (regex) or asks something already obvious (Jev, probability ≥ 0.7); the agent then answers again.
+
+What the bot did without the agent (a parsed expense, a button press) goes to `chat_actions` via `recordChatAction` and into the prompt. Record every new write path there: otherwise «убери последнюю» makes the agent ask about something it cannot see.
+
+### Merchant Decoding
+
+[merchant-decoder.ts](src/services/bank/merchant-decoder.ts): the fast model proposes up to 4 readings of an unclear bank descriptor, Jev ranks them with the group's habits, the likeliest becomes the default. The card shows only that one, worded as a guess; all readings are visible to the agent in `get_bank_transactions`. A guess never overwrites the stored bank text.
+
+### Charts
+
+`show_chart` sends a PNG (SVG through sharp). Telegram HTML widgets (`sendWidget`) are closed to ordinary bots since 2026-11-13 (`INPUT_MEDIA_WIDGET_NOT_ALLOWED`).
+
 ### Topic-Aware Messaging
 
 Bot uses `AsyncLocalStorage` ([src/utils/chat-context.ts](src/utils/chat-context.ts)) + GramIO `preRequest` hook ([src/bot/topic-middleware.ts](src/bot/topic-middleware.ts)) to automatically inject `message_thread_id` into all outgoing API calls.
@@ -562,7 +576,8 @@ Required in `.env` (see [.env.example](.env.example)):
 - `ENCRYPTION_KEY` - 32-byte hex (generate: `openssl rand -hex 32`)
 - `NODE_ENV` - development/production
 - `ANTHROPIC_API_KEY` - historical name: actually the z.ai GLM key; `AI_BASE_URL`, `AI_MODEL`, `AI_FAST_MODEL` - z.ai endpoint and models
-- `AI_SMART_CHAIN`, `AI_FAST_CHAIN` - optional comma-separated provider order (ids `zai`, `claude`, `hf`, `openrouter`); default `claude,zai,hf`. Groq is no longer a provider (gpt-oss answered poorly and no replacement model was chosen); `GROQ_*` variables are ignored — ESB has no other Groq use, unlike HyperCalendarBot where `GROQ_API_KEY` still means Whisper transcription
+- `AI_SMART_CHAIN`, `AI_FAST_CHAIN` - optional comma-separated provider order (ids `zai`, `claude`, `hf`, `openrouter`); default `claude,zai,hf`. Groq is no longer a provider (gpt-oss answered poorly and no replacement model was chosen); the `GROQ_*` model variables are ignored
+- `GROQ_API_KEY` - optional, Whisper transcription of voice messages and video notes only; without it (or when Groq fails) `HF_TOKEN` serves Whisper
 - `HF_TOKEN`, `HF_BASE_URL`, `HF_MODEL`, `HF_FAST_MODEL`, `HF_VISION_MODEL` - HuggingFace Router, last text fallback and OCR vision fallback
 - `CLAUDE_API_TOKEN`, `CLAUDE_API_TOKEN2`, `CLAUDE_API_TOKEN3` - optional primary, first fallback and second fallback Anthropic keys (Claude primary in smart/fast/OCR; all absent → Claude slots skipped, OCR HF-only); `CLAUDE_MODEL` (default `claude-sonnet-5-5`), `CLAUDE_FAST_MODEL` (default `claude-haiku-5-5`), `CLAUDE_VISION_MODEL` (receipt OCR, default `claude-sonnet-5-5`), `CLAUDE_BASE_URL` (default OpenAI-compat `https://api.anthropic.com/v1/`)
 - `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` (default `https://openrouter.ai/api/v1`), `OPENROUTER_MODEL`, `OPENROUTER_FAST_MODEL` - optional OpenRouter provider (id `openrouter`; same names as HyperCalendarBot); no default models — named in a chain order it still needs key and model, else it is skipped. Current example: `deepseek/deepseek-v4.1-flash-1017`, refreshed from the 2026-11-13 catalog. That catalog check does not establish successful inference for the refreshed id. Earlier provider probes accepted an assistant tool-call turn with `content: null` (no `""` workaround needed)

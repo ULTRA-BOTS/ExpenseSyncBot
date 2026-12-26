@@ -188,6 +188,25 @@ describe('readMonthBudget', () => {
     ]);
   });
 
+  test('keeps the cents: asks for raw numbers and reads text cells in either notation', async () => {
+    mockValuesGet.mockResolvedValueOnce({
+      data: {
+        values: [
+          ['Хобби', 82.73, 'EUR'],
+          ['Еда', '82,73', 'EUR'],
+          ['Дом', '1 082,73', 'EUR'],
+          ['Авто', '1,000', 'EUR'],
+          ['Отпуск', '1.082,5', 'EUR'],
+        ],
+      },
+    });
+    const rows = await readMonthBudget(TEST_CONN, TEST_SPREADSHEET, 'Apr');
+    expect(rows.map((row) => row.limit)).toEqual([82.73, 82.73, 1082.73, 1000, 1082.5]);
+    expect(mockValuesGet.mock.calls.at(-1)?.[0]).toMatchObject({
+      valueRenderOption: 'UNFORMATTED_VALUE',
+    });
+  });
+
   test('defaults currency to EUR when missing', async () => {
     mockValuesGet.mockResolvedValueOnce({
       data: { values: [['Food', '250']] },

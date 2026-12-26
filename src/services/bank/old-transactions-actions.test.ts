@@ -31,6 +31,7 @@ mock.module('../../database', () => ({
     groups: mockGroups,
     bankAccounts: mockBankAccounts,
     bankTransactions: mockBankTransactions,
+    merchantDecodings: { find: () => null },
   },
 }));
 

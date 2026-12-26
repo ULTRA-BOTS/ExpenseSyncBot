@@ -1,7 +1,10 @@
 // Legacy bank cards carry the revision of the economic facts they display.
+
+import type { MerchantGuess } from '../../database/repositories/merchant-decodings.repository';
 import type { BankTransaction } from '../../database/types';
 import { escapeHtml } from '../../utils/html';
 import { formatAmount } from '../currency/converter';
+import { merchantGuessLine } from './merchant-decoder';
 import { bankOriginalAmount } from './subscription-data';
 
 export function bankCardCallback(action: string, tx: BankTransaction, ...ids: number[]): string {
@@ -33,6 +36,7 @@ export function bankCardText(
   category: string,
   bankName = 'Банковское списание',
   isLarge = false,
+  guess: MerchantGuess | null = null,
 ): string {
   const prefix = isLarge ? '⚠️ Крупная транзакция' : '💳';
   const merchant = escapeHtml(tx.merchant_normalized ?? tx.merchant ?? 'Неизвестно');
@@ -46,6 +50,6 @@ export function bankCardText(
       : settlement;
   return `${prefix} ${escapeHtml(bankName)} — ${amount}
 📅 ${dateTime}
-📍 ${merchant}
+📍 ${merchant}${guess ? `\n${merchantGuessLine(guess)}` : ''}
 🗂 Категория: ${escapeHtml(category)}${mccLine}`;
 }

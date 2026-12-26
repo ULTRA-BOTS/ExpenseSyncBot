@@ -40,13 +40,24 @@ import { requireAdmin, requireGoogle, requireGroup } from './guards';
 import { handleCallbackQuery } from './handlers/callback.handler';
 import { routeTextMessage } from './handlers/message.handler';
 import { handlePhotoMessage } from './handlers/photo.handler';
-import { extractMentionQuestion } from './mention-question';
+import { handleVoiceMessage } from './handlers/voice.handler';
+import { extractMentionQuestion, isAddressedToBot } from './mention-question';
 import { rateLimitOnResponseError, rateLimitPreRequest } from './rate-limit.hook';
 import { sanitizeOutgoingMessages } from './sanitize-outgoing.hook';
 import { registerTopicMiddleware } from './topic-middleware';
 import type { Ctx } from './types';
 
 const logger = createLogger('index');
+
+/**
+ * Whether the AI may be triggered without an @mention: always in a regular group or a non-forum
+ * supergroup, in a forum only when a topic is locked via /topic.
+ */
+function canAskWithoutMention(chat: { id: number; type: string; isForum?: boolean }): boolean {
+  if (chat.type !== 'group' && chat.type !== 'supergroup') return false;
+  if (chat.isForum !== true) return true;
+  return database.groups.findByTelegramGroupId(chat.id)?.active_topic_id != null;
+}
 
 /**
  * Initialize and configure bot
@@ -153,8 +164,8 @@ export function createBot(): Bot {
       return;
     }
 
-    // Skip if no text
-    if (!ctx.text) {
+    const isRecording = Boolean(ctx.voice ?? ctx.videoNote);
+    if (!ctx.text && !isRecording) {
       return;
     }
 
@@ -167,7 +178,7 @@ export function createBot(): Bot {
     const text = ctx.text;
 
     // @mention is always the trigger for AI — works regardless of topics config
-    if (botUsername) {
+    if (botUsername && text) {
       // The question spans newlines: a mention followed by a multi-line budget list must
       // reach the AI in full (2026-11-06 incident — the list was cut at the first line).
       const question = extractMentionQuestion(text, botUsername);
@@ -177,19 +188,12 @@ export function createBot(): Bot {
       }
     }
 
-    // Determine if AI can be triggered without @mention:
-    //   - Regular group / non-forum supergroup: always allowed
-    //   - Forum supergroup: allowed only when a topic is locked via /topic
-    const isGroupChat = ctx.chat?.type === 'group' || ctx.chat?.type === 'supergroup';
-    let allowDirectAI = false;
-    if (isGroupChat) {
-      const isForum = ctx.chat.isForum === true;
-      if (!isForum) {
-        allowDirectAI = true;
-      } else {
-        const grp = database.groups.findByTelegramGroupId(ctx.chat.id);
-        allowDirectAI = grp?.active_topic_id != null;
-      }
+    const allowDirectAI = canAskWithoutMention(ctx.chat);
+
+    if (isRecording) {
+      const addressed = isAddressedToBot(ctx.update?.message, botUsername);
+      await handleVoiceMessage(ctx, bot, { allowDirectAI, addressed });
+      return;
     }
 
     // Deterministic expense input is handled locally; everything else may fall through

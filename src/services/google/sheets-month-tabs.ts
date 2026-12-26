@@ -144,6 +144,17 @@ export async function createEmptyMonthTab(
   logger.info(`[SHEETS] Created empty month tab: ${month}`);
 }
 
+/** A limit cell: a number, or text when the cell is formatted as text ("1 082,73"). */
+function parseBudgetLimit(cell: unknown): number {
+  if (typeof cell === 'number') return cell;
+  const text = String(cell ?? '').replace(/\s/g, '');
+  // A comma before one or two final digits is decimal ("82,73"); any other comma groups thousands.
+  const normalized = /,\d{1,2}$/.test(text)
+    ? text.replace(/\./g, '').replace(',', '.')
+    : text.replace(/,/g, '');
+  return Number.parseFloat(normalized);
+}
+
 /**
  * Read all budget rows from a monthly tab
  */
@@ -161,6 +172,8 @@ export async function readMonthBudget(
         sheets.spreadsheets.values.get({
           spreadsheetId,
           range: `${month}!A2:C`,
+          // Raw numbers: the displayed text follows the sheet's locale ("82,73" would be read as 82).
+          valueRenderOption: 'UNFORMATTED_VALUE',
         }),
       `readMonthBudget ${month}`,
     );
@@ -169,8 +182,8 @@ export async function readMonthBudget(
     return rows
       .filter((r) => r.length >= 2)
       .map(([category, limitStr, currencyStr]) => ({
-        category: (category as string).trim(),
-        limit: parseFloat(limitStr as string),
+        category: String(category).trim(),
+        limit: parseBudgetLimit(limitStr),
         currency: ((currencyStr as string | undefined)?.trim() || 'EUR') as CurrencyCode,
       }))
       .filter((r) => r.category && !Number.isNaN(r.limit));
