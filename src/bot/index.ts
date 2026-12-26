@@ -53,7 +53,11 @@ const logger = createLogger('index');
  * Whether the AI may be triggered without an @mention: always in a regular group or a non-forum
  * supergroup, in a forum only when a topic is locked via /topic.
  */
-function canAskWithoutMention(chat: { id: number; type: string; isForum?: boolean }): boolean {
+function canAskWithoutMention(chat: {
+  id: number;
+  type: string;
+  isForum?: boolean | undefined;
+}): boolean {
   if (chat.type !== 'group' && chat.type !== 'supergroup') return false;
   if (chat.isForum !== true) return true;
   return database.groups.findByTelegramGroupId(chat.id)?.active_topic_id != null;
