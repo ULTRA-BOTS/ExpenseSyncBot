@@ -34,7 +34,7 @@ export const handleAgentQuestionAnswer: RouteHandler = async ({ ctx, params, bot
     return;
   }
   if (!chatId || !asked || !option || !database.agentQuestions.claim(Number(questionId))) {
-    await ctx.answerCallbackQuery({ text: 'На этот вопрос уже ответили' });
+    await ctx.answerCallbackQuery({ text: 'Этот вопрос уже закрыт' });
     return;
   }
   // The answer is already taken: a lost acknowledgement must not stop it.

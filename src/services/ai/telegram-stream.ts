@@ -359,6 +359,8 @@ export class TelegramStreamWriter {
         // Silence: nothing to show — the caller deletes the placeholder.
         this.historyText = response;
         this.remainingChunks = [];
+        // The caller may keep the work log next to a question: without the "in progress" mark.
+        if (toolsRan && allowBlank) await this.sendOrEdit(this.workLogFor(0));
         return;
       }
       response = NO_ANSWER_MESSAGE;

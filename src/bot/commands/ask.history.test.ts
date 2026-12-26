@@ -69,7 +69,7 @@ mock.module('../../database', () => ({
     },
     adviceLogs: { create: mock(), getRecentTopics: mock(() => []) },
     chatActions: { record: recordActionMock, recent: recentActionsMock },
-    agentQuestions: { create: mock(() => 42) },
+    agentQuestions: { create: mock(() => 42), closeOpen: () => {} },
   },
 }));
 

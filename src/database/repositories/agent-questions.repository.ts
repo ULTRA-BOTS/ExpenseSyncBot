@@ -43,7 +43,17 @@ export class AgentQuestionsRepository {
     return row.id;
   }
 
-  /** An open question of the group; null when it is unknown, foreign or already answered. */
+  /** A new message of the person replaces their unanswered questions: a late press must do nothing. */
+  closeOpen(groupId: number, requesterId: number): void {
+    this.db
+      .query<void, [number, number]>(
+        `UPDATE agent_questions SET answered = 1
+         WHERE group_id = ? AND requester_telegram_id = ? AND answered = 0`,
+      )
+      .run(groupId, requesterId);
+  }
+
+  /** An open question of the group; null when it is unknown, foreign, answered or a day old. */
   findOpen(id: number, groupId: number): OpenAgentQuestion | null {
     const row = this.db
       .query<
@@ -57,7 +67,8 @@ export class AgentQuestionsRepository {
         [number, number]
       >(
         `SELECT request, question, options_json, requester_telegram_id, created_at FROM agent_questions
-         WHERE id = ? AND group_id = ? AND answered = 0`,
+         WHERE id = ? AND group_id = ? AND answered = 0
+           AND created_at > datetime('now', '-1 day')`,
       )
       .get(id, groupId);
     return row

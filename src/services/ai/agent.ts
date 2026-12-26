@@ -105,7 +105,7 @@ const STALL_DESCRIPTIONS: Record<StallSignal, string> = {
 };
 const BAD_QUESTION_NOTES: Record<Exclude<ReplyVerdict, 'ok'>, string> = {
   typed_confirmation:
-    '[SYSTEM] Your previous reply was not accepted: it asks the user to type an answer. If the request is clear, do it now without asking. If a choice is really needed, call ask_user with buttons.',
+    '[SYSTEM] Your previous reply was not accepted: it asks the user to type an answer. If the request is clear and touches one record, do it now without asking. If a choice is really needed or many records would be deleted, call ask_user with buttons.',
   typed_choice:
     '[SYSTEM] Your previous reply was not accepted: it asks the user to pick an option by typing. Take the most natural reading and do it now; if the options are equally likely, call ask_user with buttons.',
   needless_question:

@@ -248,6 +248,8 @@ async function handleAskWithAnthropic(
   const threadId = request.threadId ?? null;
   const { voice } = options;
 
+  database.agentQuestions.closeOpen(group.id, user.telegram_id);
+
   const agentCtx: AgentContext = {
     groupId: group.id,
     userId: user.id,

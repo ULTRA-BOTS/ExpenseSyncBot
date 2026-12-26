@@ -36,9 +36,10 @@ export function asksToTypeConfirmation(reply: string): boolean {
 
 /** What the buttons confirm: the last question of the reply; null when it names none. */
 export function confirmationQuestion(reply: string): string | null {
+  // A sentence ends before a space or a line break: the point in "3.50" or "25.12" does not count.
   const last = stripAllHtml(reply)
-    .match(/[^.!?\n]+\?/g)
-    ?.at(-1)
+    .split(/(?<=[.!?])\s+|\n+/)
+    .findLast((sentence) => sentence.trim().endsWith('?'))
     ?.trim();
   return last && last.length <= 300 ? last : null;
 }

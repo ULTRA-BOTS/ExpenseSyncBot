@@ -4,7 +4,7 @@ import { createMockLogger } from '../../test-utils/mocks/logger';
 
 const logMock = createMockLogger();
 mock.module('../../utils/logger.ts', () => ({ createLogger: () => logMock, logger: logMock }));
-const { asksToTypeConfirmation, judgeReply } = await import('./reply-judge');
+const { asksToTypeConfirmation, confirmationQuestion, judgeReply } = await import('./reply-judge');
 
 const base = { userMessage: 'Убери', dialogue: [], recentActions: ['expense saved: 13 EUR'] };
 const decide = (value: string, probability: number) => {
@@ -43,6 +43,13 @@ describe('asksToTypeConfirmation', () => {
     'Да, удалил.',
     'Ты ответил «Да» — удалил кофе.',
   ])('accepts %p', (reply) => expect(asksToTypeConfirmation(reply)).toBe(false));
+});
+
+test.each([
+  ['Записал 3.50 €. Удалить старый кофе 13.00 €? Напиши «да»', 'Удалить старый кофе 13.00 €?'],
+  ['Записал. Напиши «да», если верно.', null],
+])('the buttons ask the last question of %p', (reply, question) => {
+  expect(confirmationQuestion(reply)).toBe(question);
 });
 
 describe('judgeReply', () => {

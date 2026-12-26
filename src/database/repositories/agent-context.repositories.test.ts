@@ -33,6 +33,16 @@ test('a question is answered once and only in its own group', () => {
   expect(questions.findOpen(id, 1)).toBeNull();
 });
 
+test('a new message of the person closes only their own questions', () => {
+  const questions = new AgentQuestionsRepository(db);
+  const asked = { request: 'убери', question: 'Какую?', options: ['A', 'B'] };
+  const mine = questions.create(1, { ...asked, requesterId: 5 });
+  const other = questions.create(1, { ...asked, requesterId: 6 });
+  questions.closeOpen(1, 5);
+  expect(questions.findOpen(mine, 1)).toBeNull();
+  expect(questions.findOpen(other, 1)).not.toBeNull();
+});
+
 test('decodings expire and stay inside the group', () => {
   const decodings = new MerchantDecodingsRepository(db);
   const guess = { name: 'Wolt', description: 'доставка еды', probability: 0.9 };
