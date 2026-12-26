@@ -110,6 +110,9 @@ interface EnvConfig {
   HF_FAST_MODEL: string;
   HF_VISION_MODEL: string;
 
+  // Groq, used only for speech-to-text; without it voice messages go to HF Whisper.
+  GROQ_API_KEY: string;
+
   // Role routing (stage B3). `legacy` (default) keeps AI_SMART_CHAIN / AI_FAST_CHAIN for everything;
   // `roles` runs agent rounds on the per-role chains, for the AI_ROUTING_USER_IDS canary if set.
   AI_ROUTING: RoutingMode;
@@ -195,6 +198,8 @@ function validateEnv(): EnvConfig {
     HF_MODEL: getEnvVariable('HF_MODEL'),
     HF_FAST_MODEL: getEnvVariable('HF_FAST_MODEL'),
     HF_VISION_MODEL: getEnvVariable('HF_VISION_MODEL'),
+
+    GROQ_API_KEY: getEnvVariable('GROQ_API_KEY', false),
 
     AI_ROUTING: parseRoutingMode(process.env['AI_ROUTING']),
     AI_ROUTING_USER_IDS: parseRoutingUserIds(process.env['AI_ROUTING_USER_IDS']),

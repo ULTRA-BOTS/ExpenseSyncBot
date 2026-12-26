@@ -1,12 +1,9 @@
 // Builds up to three group-owned category candidates from confirmed history, rules and Jev.
 import { env } from '../../config/env';
 import { database } from '../../database';
-import { recordAiUsage } from '../ai/usage-recorder';
-import {
-  type CategoryDecision,
-  type CategoryHistory,
-  rankMerchantCategories,
-} from './category-jev';
+import type { MerchantGuess } from '../../database/repositories/merchant-decodings.repository';
+import { recordJevUsage } from '../ai/jev';
+import { type CategoryHistory, rankMerchantCategories } from './category-jev';
 import { getMccLabel } from './mcc-labels';
 import { getMerchantEvidence, type MerchantLookupResult } from './merchant-lookup';
 
@@ -19,6 +16,7 @@ export interface MerchantCategoryInput {
   txIds?: number[];
   payerName?: string;
   accountHint?: string;
+  likelyMerchant?: MerchantGuess;
 }
 interface RankingOptions {
   rank?: typeof rankMerchantCategories;
@@ -158,35 +156,6 @@ function makeCandidates(
   return result;
 }
 
-function recordDecision(result: CategoryDecision): void {
-  if (!result.usage) return;
-  const usage = result.usage;
-  recordAiUsage([
-    {
-      at: Date.now() - usage.durationMs,
-      provider: 'jev',
-      model: usage.model,
-      chain: 'decision',
-      purpose: 'merchant_category',
-      outcome: result.status === 'ranked' ? 'ok' : 'error',
-      errorClass: result.status === 'ranked' ? null : 'other',
-      httpStatus: result.status === 'ranked' ? null : usage.httpStatus,
-      durationMs: usage.durationMs,
-      promptTokens: usage.inputTokens,
-      completionTokens: usage.outputTokens,
-      reasoningTokens: null,
-      cachedTokens: null,
-      firstTokenMs: null,
-      generationMs: null,
-      promptSize: null,
-      requestId: null,
-      role: null,
-      preset: null,
-      costMicroUsd: null,
-    },
-  ]);
-}
-
 /** Suggestions never create a category or expense. Every identity is checked again after external calls. */
 export async function suggestMerchantCategories(
   input: MerchantCategoryInput,
@@ -235,12 +204,13 @@ export async function suggestMerchantCategories(
       ...(input.country ? { country: input.country.slice(0, 3) } : {}),
       ...(input.payerName ? { payerName: input.payerName.slice(0, 100) } : {}),
       ...(input.accountHint ? { accountHint: input.accountHint.slice(0, 100) } : {}),
+      ...(input.likelyMerchant ? { likelyMerchant: input.likelyMerchant } : {}),
       ...(lookup.evidence ? { publicEvidence: lookup.evidence } : {}),
     },
     categories,
     { apiKey: env.JEV_API_KEY },
   );
-  recordDecision(result);
+  recordJevUsage('merchant_category', result.status === 'ranked', result.usage);
   if (result.status === 'unavailable')
     return {
       candidates: makeCandidates(input.groupId, fallback),

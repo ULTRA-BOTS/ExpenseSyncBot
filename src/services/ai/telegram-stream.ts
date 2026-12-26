@@ -339,7 +339,14 @@ export class TelegramStreamWriter {
    * blank answer, or the marker next to other text, is then a failed answer, not a choice.
    * Otherwise the user sees NO_ANSWER_MESSAGE, never a message made only of tool status lines.
    */
-  async finalize({ allowSilence = false }: { allowSilence?: boolean } = {}): Promise<void> {
+  async finalize({
+    allowSilence = false,
+    allowBlank = false,
+  }: {
+    allowSilence?: boolean;
+    /** The answer went out another way (a question with buttons): a blank text is not a failure. */
+    allowBlank?: boolean;
+  } = {}): Promise<void> {
     this.stopTyping();
     this.toolLabel = null;
     // A streaming edit still in flight would land over the final message
@@ -348,10 +355,12 @@ export class TelegramStreamWriter {
     const toolsRan = this.workLog.length > 0;
     let response = processThinkTags(this.fullText.trim());
     if (isSkipSignal(response)) {
-      if (allowSilence && (!toolsRan || isBareSkipMarker(response))) {
+      if (allowSilence && (!toolsRan || allowBlank || isBareSkipMarker(response))) {
         // Silence: nothing to show — the caller deletes the placeholder.
         this.historyText = response;
         this.remainingChunks = [];
+        // The caller may keep the work log next to a question: without the "in progress" mark.
+        if (toolsRan && allowBlank) await this.sendOrEdit(this.workLogFor(0));
         return;
       }
       response = NO_ANSWER_MESSAGE;

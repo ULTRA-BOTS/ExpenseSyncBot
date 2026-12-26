@@ -204,6 +204,7 @@ describe('env config loading', () => {
       'CLAUDE_API_TOKEN2',
       'CLAUDE_API_TOKEN3',
       'GITHUB_TOKEN',
+      'GROQ_API_KEY',
       'HF_TOKEN',
       'JEV_API_KEY',
       'OPENROUTER_API_KEY',

@@ -3,7 +3,7 @@
 // truncated to its first line and the AI answered «список … не дошёл».
 
 import { describe, expect, test } from 'bun:test';
-import { extractMentionQuestion } from './mention-question';
+import { extractMentionQuestion, isAddressedToBot } from './mention-question';
 
 /** The exact message lari4kina_babich sent on 2026-11-06 12:22 UTC (chat_messages row 573
  * stored only its first line — 68 chars — everything after the newline was lost). */
@@ -85,5 +85,21 @@ describe('mention routing wiring', () => {
     const source = await Bun.file(new URL('./index.ts', import.meta.url)).text();
     expect(source).toContain('extractMentionQuestion');
     expect(source).not.toContain(String.raw`\\s+(.+)`);
+  });
+});
+
+describe('isAddressedToBot', () => {
+  const reply = (username: string) =>
+    ({ reply_to_message: { from: { username } } }) as Parameters<typeof isAddressedToBot>[0];
+
+  test('a reply to the bot or a mention in the caption addresses it', () => {
+    expect(isAddressedToBot(reply('ExpenseSyncBot'), 'expensesyncbot')).toBe(true);
+    expect(isAddressedToBot({ caption: 'эй @ExpenseSyncBot' }, 'ExpenseSyncBot')).toBe(true);
+  });
+
+  test('anything else does not', () => {
+    expect(isAddressedToBot(reply('someone'), 'ExpenseSyncBot')).toBe(false);
+    expect(isAddressedToBot({}, 'ExpenseSyncBot')).toBe(false);
+    expect(isAddressedToBot(undefined, 'ExpenseSyncBot')).toBe(false);
   });
 });

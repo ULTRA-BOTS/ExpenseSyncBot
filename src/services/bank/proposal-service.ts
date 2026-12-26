@@ -9,9 +9,11 @@ import type {
   BankProposalItem,
   BankProposalPayload,
 } from '../../database/bank-proposals.types';
+import type { MerchantGuess } from '../../database/repositories/merchant-decodings.repository';
 import type { BankTransaction, Group } from '../../database/types';
 import { createLogger } from '../../utils/logger';
 import { suggestMerchantCategories } from './category-ranking';
+import { decodeMerchant, likelyMerchant } from './merchant-decoder';
 import { buildBankProposalCard } from './proposal-card';
 import { ensureBankProposalFxForMonth } from './proposal-fx';
 import { flushBankProposalSheetDelivery } from './proposal-sheet-delivery';
@@ -173,6 +175,21 @@ function persistCandidates(
   return batch;
 }
 
+/** An approved merchant rule already gave the charge a readable name. */
+function isRenamed(sources: BankTransaction[]): boolean {
+  return sources.some((tx) => tx.merchant_normalized);
+}
+
+function proposalMerchantGuess(
+  item: BankProposalItem,
+  sources: BankTransaction[],
+): MerchantGuess | null {
+  const own = sources.filter((tx) => item.payload.transactionIds.includes(tx.id));
+  return isRenamed(own)
+    ? null
+    : likelyMerchant(item.group_id, item.payload.merchantName, item.payload.mcc);
+}
+
 async function enrichItem(item: BankProposalItem, group: Group): Promise<void> {
   if (item.status !== 'pending' || item.category_candidates.length > 0) return;
   const account = database.bankAccounts
@@ -182,6 +199,17 @@ async function enrichItem(item: BankProposalItem, group: Group): Promise<void> {
         candidate.connection_id === item.payload.connectionId &&
         candidate.account_id === item.payload.accountId,
     );
+  const sources = database.bankProposals.sources(group.id, item.payload.transactionIds);
+  if (!isRenamed(sources)) {
+    await decodeMerchant({
+      groupId: group.id,
+      merchantName: item.payload.merchantName,
+      mcc: item.payload.mcc,
+      amount: item.payload.amount,
+      currency: item.payload.currency,
+    });
+  }
+  const guess = proposalMerchantGuess(item, sources);
   const result = await suggestMerchantCategories({
     groupId: group.id,
     merchantKey: item.merchant_key,
@@ -189,6 +217,7 @@ async function enrichItem(item: BankProposalItem, group: Group): Promise<void> {
     mcc: item.payload.mcc,
     txIds: item.payload.transactionIds,
     ...(account ? { accountHint: account.title } : {}),
+    ...(guess ? { likelyMerchant: guess } : {}),
   });
   database.bankProposals.setCategories(
     item.id,
@@ -213,10 +242,12 @@ export function bankProposalCard(
     ...row.payload.matchedTransactionIds,
     ...(row.payload.refundTransactionIds ?? []),
   ]);
+  const transactions = database.bankProposals.sources(group.id, ids);
   return buildBankProposalCard({
     items,
     itemId,
-    transactions: database.bankProposals.sources(group.id, ids),
+    transactions,
+    merchantGuess: item ? proposalMerchantGuess(item, transactions) : null,
     categories: database.categories.findByGroupId(group.id),
     displayCurrency: group.default_currency,
     accounts: database.bankAccounts.findByGroupId(group.id),

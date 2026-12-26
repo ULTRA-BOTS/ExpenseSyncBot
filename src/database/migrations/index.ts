@@ -1,6 +1,7 @@
 // Every migration in the order it must run. Order is the contract with already-migrated
 // databases (the runner applies whatever is missing from the `migrations` table, in this order):
 // never reorder, rename or edit shipped entries — append new migrations at the end.
+import { agentContextMigrations } from './agent-context';
 import { aiTrajectoryAndUsageMigrations } from './ai-trajectories-and-usage';
 import { analyticsAndDevTaskMigrations } from './analytics-and-dev-tasks';
 import { bankCardDeliveryMigration } from './bank-card-delivery';
@@ -28,4 +29,5 @@ export const migrations: Migration[] = [
   bankSyncLeaseMigration,
   bankProposalMigration,
   bankCardDeliveryMigration,
+  ...agentContextMigrations,
 ];

@@ -30,6 +30,12 @@ import { AiDebugLogger, type AiDebugRunContext } from './debug-logger';
 import { reportAiFailureToAdmin } from './error-reporter';
 import type { Role } from './model-presets';
 import { findReasoningLeak } from './reasoning-leak';
+import {
+  asksToTypeConfirmation,
+  confirmationQuestion,
+  judgeReply,
+  type ReplyVerdict,
+} from './reply-judge';
 import { validateResponse } from './response-validator';
 import { rolesRoutingAppliesTo } from './role-routing';
 import {
@@ -97,6 +103,37 @@ const STALL_DESCRIPTIONS: Record<StallSignal, string> = {
   alternation: 'switching back and forth between the same two tool calls',
   no_new_info: 'tool calls that return nothing new',
 };
+const BAD_QUESTION_NOTES: Record<Exclude<ReplyVerdict, 'ok'>, string> = {
+  typed_confirmation:
+    '[SYSTEM] Your previous reply was not accepted: it asks the user to type an answer. If the request is clear and touches one record, do it now without asking. If a choice is really needed or many records would be deleted, call ask_user with buttons.',
+  typed_choice:
+    '[SYSTEM] Your previous reply was not accepted: it asks the user to pick an option by typing. Take the most natural reading and do it now; if the options are equally likely, call ask_user with buttons.',
+  needless_question:
+    '[SYSTEM] Your previous reply was not accepted: it asks for something you can already know. Look at the dialogue, ACTIONS ALREADY DONE and the tools, take the most natural reading, and do it now. If several readings remain equally likely, call ask_user with buttons.',
+};
+
+/** Text turns of the run's messages, without the system prompt and tool traffic. */
+function dialogueTurns(
+  messages: readonly OpenAI.ChatCompletionMessageParam[],
+): { role: string; text: string }[] {
+  return messages.flatMap((message) =>
+    (message.role === 'user' || message.role === 'assistant') &&
+    typeof message.content === 'string' &&
+    message.content
+      ? [{ role: message.role, text: message.content }]
+      : [],
+  );
+}
+
+/** Up to fifteen actions go into every prompt of the chat. */
+const MAX_ACTION_CHARS = 600;
+
+/** A sent table is remembered with its data; any other change by the result its tool reported. */
+function actionSummary(name: string, input: Record<string, unknown>, result: ToolResult): string {
+  const detail = name === 'render_table' ? input['markdown'] : (result.output ?? result.summary);
+  return `${name}: ${String(detail ?? 'done').slice(0, MAX_ACTION_CHARS)}`;
+}
+
 const MAX_API_RETRIES = 2; // 3 attempts total (1 initial + 2 retries)
 
 /** One agent run as the stall guard and the trajectory log see it. */
@@ -298,6 +335,8 @@ export class ExpenseBotAgent {
       await this.handleReasoningLeak(io, answer);
     }
 
+    await this.handleBadQuestion(io, answer);
+
     // Skip signal — bot chose to stay silent. The writer replaces a missing answer with the
     // failure message unless silence is allowed (no mention, no write tool, no forced answer;
     // after reads only an explicit [SKIP]), so a skip here is always intentional — including
@@ -307,7 +346,8 @@ export class ExpenseBotAgent {
       debugCtx?.logFinal(answer.text, answer.toolCount);
       debugCtx?.flush();
       this.recordTrajectory('silent');
-      await writer.deleteSentMessage();
+      // Next to a question the work log stays: it is the user's only record of a change just made.
+      if (!this.writeToolRan) await writer.deleteSentMessage();
       return '';
     }
 
@@ -351,6 +391,49 @@ export class ExpenseBotAgent {
     answer.text = retry.text;
     answer.toolCount += retry.toolCount;
     answer.assistantMessage = retry.assistantMessage;
+  }
+
+  /**
+   * A reply that makes the user type a confirmation, or asks what is already known, is redone once.
+   * After a write tool the run is not repeated: the change must not be made twice, so a typed
+   * confirmation gets buttons instead.
+   */
+  private async handleBadQuestion(io: RunIo, answer: RunAnswer): Promise<void> {
+    if (this.ctx.question || isSkipSignal(answer.text)) return;
+    const { userMessage, messages, writer, debugCtx, toolCallNames } = io;
+    const verdict = await judgeReply({
+      userMessage,
+      reply: answer.text,
+      dialogue: dialogueTurns(messages).slice(-8),
+      recentActions: this.ctx.recentActions ?? [],
+    });
+    if (verdict === 'ok') return;
+    logger.warn({ verdict, writeToolRan: this.writeToolRan }, '[AGENT] Reply asks a bad question');
+    let needsButtons = verdict === 'typed_confirmation';
+    // Without time for a full round the re-run would replace the reply with a timeout error.
+    const timeLeft = RUN_DEADLINE_MS - (this.now() - this.trajectory.startedAt);
+    // After the stall guard ended the tool rounds a re-run could only claim the action, not do it.
+    const canRerun = !this.writeToolRan && this.trajectory.finalizeReason === null;
+    if (canRerun && timeLeft > FINAL_ROUND_RESERVE_MS) {
+      const retry = await this.rerunWithNote({
+        messages,
+        writer,
+        debugCtx,
+        toolCallNames,
+        rejectedText: answer.text,
+        ...(answer.assistantMessage ? { rejectedAssistant: answer.assistantMessage } : {}),
+        note: BAD_QUESTION_NOTES[verdict],
+        toolFree: false,
+      });
+      answer.text = retry.text;
+      answer.toolCount += retry.toolCount;
+      answer.assistantMessage = retry.assistantMessage;
+      needsButtons = asksToTypeConfirmation(answer.text);
+    }
+    const question = needsButtons ? confirmationQuestion(answer.text) : null;
+    if (!this.ctx.question && question) {
+      this.ctx.question = { question, options: ['Да', 'Нет'] };
+    }
   }
 
   /** Report a failed run to the user (and the admin when genuine); always throws. */
@@ -697,7 +780,9 @@ export class ExpenseBotAgent {
     // explicit [SKIP], an empty text is still a failed answer.
     await writer.finalize({
       allowSilence:
-        !this.ctx.isMention && this.trajectory.finalizeReason === null && !this.writeToolRan,
+        this.ctx.question !== undefined ||
+        (!this.ctx.isMention && this.trajectory.finalizeReason === null && !this.writeToolRan),
+      allowBlank: this.ctx.question !== undefined,
     });
 
     const finalText = writer.getText();
@@ -789,6 +874,15 @@ export class ExpenseBotAgent {
   ): Promise<{ entry: ExecutedToolCall; repeated: boolean; counted: boolean }> {
     logger.info(`[AGENT] Tool call: ${tc.name} ${JSON.stringify(input)}`);
     debugCtx?.logToolCall(tc.name, input);
+    if (this.ctx.question) {
+      // Whatever follows a question depends on its answer: nothing may be changed before it.
+      const result = {
+        success: false,
+        error: 'NOT executed: your question waits for an answer. End the turn.',
+      };
+      const entry = { id: tc.id, tool: tc.name, argsKey: canonicalJson(input), result };
+      return { entry, repeated: false, counted: false };
+    }
 
     writer.setToolLabel(tc.name, input);
     await writer.flush(true);
@@ -885,6 +979,8 @@ export class ExpenseBotAgent {
       // earlier reads are stale now.
       this.readOnlyToolResults.clear();
     }
+    if (!isReadOnly && toolResult.success)
+      this.ctx.onAction?.(actionSummary(name, input, toolResult));
     if (isReadOnly && toolResult.success) {
       this.readOnlyToolResults.set(cacheKey, toolResult);
     }

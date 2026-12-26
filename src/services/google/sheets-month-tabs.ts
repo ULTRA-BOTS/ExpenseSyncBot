@@ -144,13 +144,38 @@ export async function createEmptyMonthTab(
   logger.info(`[SHEETS] Created empty month tab: ${month}`);
 }
 
+/** A limit cell: a number, or text when the cell is formatted as text ("1 082,73"). */
+function parseBudgetLimit(cell: unknown): number {
+  if (typeof cell === 'number') return cell;
+  const text = String(cell ?? '').replace(/\s/g, '');
+  // A comma before one or two final digits is decimal ("82,73"); any other comma groups thousands.
+  const normalized = /,\d{1,2}$/.test(text)
+    ? text.replace(/\./g, '').replace(',', '.')
+    : text.replace(/,/g, '');
+  return Number.parseFloat(normalized);
+}
+
+/** A broken limit (#DIV/0!) or currency is a row to fix, not a deleted budget. */
+function assertReadable(rows: unknown[][]): void {
+  for (const [category, limit, currency] of rows) {
+    if (!String(category ?? '').trim()) continue;
+    const badLimit = String(limit ?? '').trim() !== '' && Number.isNaN(parseBudgetLimit(limit));
+    const code = String(currency ?? '').trim();
+    if (badLimit || (code && !/^[A-Za-z]{3}$/.test(code))) {
+      throw new Error(`Budget row "${category}" has an unreadable limit or currency`);
+    }
+  }
+}
+
 /**
- * Read all budget rows from a monthly tab
+ * Read all budget rows from a monthly tab. A failed read returns no rows, which looks like an empty
+ * tab: a caller that deletes what the tab lacks must pass `throwOnError`.
  */
 export async function readMonthBudget(
   conn: GoogleConn,
   spreadsheetId: string,
   month: MonthAbbr,
+  options?: { throwOnError?: boolean },
 ): Promise<BudgetRow[]> {
   const auth = authClient(conn);
   const sheets = google.sheets({ version: 'v4', auth });
@@ -161,21 +186,26 @@ export async function readMonthBudget(
         sheets.spreadsheets.values.get({
           spreadsheetId,
           range: `${month}!A2:C`,
+          // Raw numbers: the displayed text follows the sheet's locale ("82,73" would be read as 82).
+          valueRenderOption: 'UNFORMATTED_VALUE',
         }),
       `readMonthBudget ${month}`,
     );
 
     const rows = response.data.values ?? [];
+    if (options?.throwOnError) assertReadable(rows);
     return rows
       .filter((r) => r.length >= 2)
       .map(([category, limitStr, currencyStr]) => ({
-        category: (category as string).trim(),
-        limit: parseFloat(limitStr as string),
-        currency: ((currencyStr as string | undefined)?.trim() || 'EUR') as CurrencyCode,
+        category: String(category).trim(),
+        limit: parseBudgetLimit(limitStr),
+        // Raw values: a cell may hold a number or a checkbox instead of a code.
+        currency: (String(currencyStr ?? '').trim() || 'EUR') as CurrencyCode,
       }))
       .filter((r) => r.category && !Number.isNaN(r.limit));
   } catch (err) {
     logger.error({ err }, `[SHEETS] readMonthBudget failed for ${month}`);
+    if (options?.throwOnError) throw err;
     return [];
   }
 }

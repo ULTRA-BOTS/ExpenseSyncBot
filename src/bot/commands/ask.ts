@@ -6,10 +6,12 @@ import type { Bot } from 'gramio';
 import { BASE_CURRENCY } from '../../config/constants';
 import { env } from '../../config/env';
 import { database } from '../../database';
+import type { AgentQuestion } from '../../database/repositories/agent-questions.repository';
 import type { Group, User } from '../../database/types';
 import { AgentError } from '../../errors';
 import { validateAdvice } from '../../services/ai/advice-validator';
 import { ExpenseBotAgent, UNCLASSIFIED_FAILURE_MESSAGE } from '../../services/ai/agent';
+import { recentChatActions, recordChatAction } from '../../services/ai/chat-actions';
 import { aiStreamRound, stripThinkingTags } from '../../services/ai/streaming';
 import { NO_ANSWER_MESSAGE } from '../../services/ai/telegram-stream';
 import type { AgentContext } from '../../services/ai/types';
@@ -22,8 +24,9 @@ import { spendingAnalytics } from '../../services/analytics/spending-analytics';
 import type { AdviceTier, FinancialSnapshot, TriggerResult } from '../../services/analytics/types';
 import { sendMessage, withChatContext } from '../../services/bank/telegram-sender';
 import { StatusWriter } from '../../services/receipt/status-writer';
+import { sendChartMessage } from '../../services/render/chart-message';
 import { sendTableMessage } from '../../services/render/table-message';
-import { sanitizeHtmlForTelegram, stripAllHtml } from '../../utils/html';
+import { neutralizeHtml, sanitizeHtmlForTelegram, stripAllHtml } from '../../utils/html';
 import { createLogger } from '../../utils/logger.ts';
 import type { Ctx } from '../types';
 
@@ -65,6 +68,25 @@ async function withConversationQueue<T>(key: string, fn: () => Promise<T>): Prom
   }
 }
 
+/** Who asks the agent, and where: a typed or spoken message, or a pressed answer button. */
+export interface AskRequest {
+  chatId: number | undefined;
+  chatType: string | undefined;
+  isForum: boolean;
+  threadId: number | undefined;
+  from: {
+    id: number;
+    username?: string | undefined;
+    firstName?: string | undefined;
+    lastName?: string | undefined;
+  };
+}
+
+interface AskOptions {
+  isMention?: boolean;
+  voice?: { uncertain: boolean } | undefined;
+}
+
 /**
  * Handle questions to the bot via @botname question
  */
@@ -73,9 +95,29 @@ export async function handleAskQuestion(
   question: string,
   bot: Bot,
   isMention = false,
+  voice?: { uncertain: boolean },
 ): Promise<void> {
-  const chatId = ctx.chat?.id;
-  const chatType = ctx.chat?.type;
+  await askAgent(
+    {
+      chatId: ctx.chat?.id,
+      chatType: ctx.chat?.type,
+      isForum: ctx.chat?.isForum === true,
+      threadId: ctx.update?.message?.message_thread_id,
+      from: ctx.from,
+    },
+    question,
+    bot,
+    { isMention, voice },
+  );
+}
+
+export async function askAgent(
+  request: AskRequest,
+  question: string,
+  bot: Bot,
+  options: AskOptions = {},
+): Promise<void> {
+  const { chatId, chatType } = request;
 
   if (!chatId) {
     await sendMessage('❌ Не удалось определить чат');
@@ -98,7 +140,7 @@ export async function handleAskQuestion(
   }
 
   // Check topic restriction
-  const messageThreadId = ctx.update?.message?.message_thread_id;
+  const messageThreadId = request.threadId;
   if (group.active_topic_id && messageThreadId !== group.active_topic_id) {
     logger.info(
       `[ASK] Ignoring: question from topic ${messageThreadId || 'general'}, bot listens to topic ${group.active_topic_id}`,
@@ -107,7 +149,7 @@ export async function handleAskQuestion(
   }
 
   // Get user for storing chat history
-  const userId = ctx.from.id;
+  const userId = request.from.id;
   let user = database.users.findByTelegramId(userId);
   if (!user) {
     user = database.users.create({
@@ -117,9 +159,9 @@ export async function handleAskQuestion(
   }
 
   // Get user info
-  const userName = ctx.from.username || ctx.from.firstName || 'User';
-  const userFirstName = ctx.from.firstName || '';
-  const userLastName = ctx.from.lastName || '';
+  const userName = request.from.username || request.from.firstName || 'User';
+  const userFirstName = request.from.firstName || '';
+  const userLastName = request.from.lastName || '';
   const userFullName = [userFirstName, userLastName].filter(Boolean).join(' ');
 
   const queueKey = `${group.id}:${messageThreadId ?? 'general'}`;
@@ -127,7 +169,7 @@ export async function handleAskQuestion(
     // In a forum without /topic binding, keep mentions stateless: the bot is explicitly
     // allowed to answer them from any topic, so retaining multi-turn state would be surprising.
     // Once /topic is configured, stored history is additionally scoped by message_thread_id.
-    const persistHistory = ctx.chat?.isForum !== true || group.active_topic_id != null;
+    const persistHistory = !request.isForum || group.active_topic_id != null;
     const currentHistoryMessageId = persistHistory
       ? database.chatMessages.create({
           group_id: group.id,
@@ -147,7 +189,7 @@ export async function handleAskQuestion(
     }
 
     return handleAskWithAnthropic(
-      ctx,
+      { ...request, chatId },
       question,
       bot,
       group,
@@ -155,7 +197,7 @@ export async function handleAskQuestion(
       userName,
       userFullName,
       currentHistoryMessageId,
-      isMention,
+      options,
     );
   });
 
@@ -164,11 +206,35 @@ export async function handleAskQuestion(
   if (shouldRunAdvice) await maybeSmartAdvice(group.id);
 }
 
+const MAX_STORED_REQUEST_CHARS = 2000;
+
+/** Sends the agent's question with one button per option. */
+async function sendAgentQuestion(
+  groupId: number,
+  requesterId: number,
+  request: string,
+  question: AgentQuestion,
+): Promise<void> {
+  const id = database.agentQuestions.create(groupId, {
+    ...question,
+    request: request.slice(0, MAX_STORED_REQUEST_CHARS),
+    requesterId,
+  });
+  const sent = await sendMessage(neutralizeHtml(question.question), {
+    reply_markup: {
+      inline_keyboard: question.options.map((option, index) => [
+        { text: option, callback_data: `ask:${id}:${index}` },
+      ]),
+    },
+  });
+  if (!sent) throw new Error('The question was not delivered');
+}
+
 /**
  * Handle question using Anthropic Claude agent with tool calling
  */
 async function handleAskWithAnthropic(
-  ctx: Ctx['Message'],
+  request: AskRequest & { chatId: number },
   question: string,
   bot: Bot,
   group: Group,
@@ -176,9 +242,13 @@ async function handleAskWithAnthropic(
   userName: string,
   userFullName: string,
   currentHistoryMessageId: number | undefined,
-  isMention = false,
+  options: AskOptions,
 ): Promise<boolean> {
-  const chatId = ctx.chat?.id;
+  const { chatId } = request;
+  const threadId = request.threadId ?? null;
+  const { voice } = options;
+
+  database.agentQuestions.closeOpen(group.id, user.telegram_id);
 
   const agentCtx: AgentContext = {
     groupId: group.id,
@@ -191,12 +261,13 @@ async function handleAskWithAnthropic(
     telegramGroupId: group.telegram_group_id,
     // The table is sent after the tool call returned, possibly outside the topic middleware's
     // AsyncLocalStorage scope — so the chat and thread are bound explicitly.
-    sendTable: (table) =>
-      withChatContext(chatId, ctx.update?.message?.message_thread_id ?? null, () =>
-        sendTableMessage(table),
-      ),
-    isMention,
-    isForumWithoutTopic: ctx.chat?.isForum === true && group.active_topic_id == null,
+    sendTable: (table) => withChatContext(chatId, threadId, () => sendTableMessage(table)),
+    sendChart: (chart) => withChatContext(chatId, threadId, () => sendChartMessage(chart)),
+    recentActions: recentChatActions(group.id, threadId),
+    onAction: (summary) => recordChatAction(group.id, threadId, summary),
+    isMention: options.isMention === true,
+    ...(voice ? { voice: { uncertain: voice.uncertain } } : {}),
+    isForumWithoutTopic: request.isForum && group.active_topic_id == null,
   };
 
   // Read only causal history that existed before this exact stored turn. An unscoped
@@ -208,7 +279,7 @@ async function handleAskWithAnthropic(
           group.id,
           currentHistoryMessageId,
           20,
-          ctx.update?.message?.message_thread_id ?? null,
+          threadId,
         );
 
   // Every reply the bot gives — the answer, or the error message that replaced it — is stored
@@ -220,7 +291,6 @@ async function handleAskWithAnthropic(
     // Persist only when this chat has a safe history scope. Unconfigured forums stay
     // stateless so a later mention in another topic cannot inherit it.
     if (currentHistoryMessageId === undefined) return;
-    const threadId = ctx.update?.message?.message_thread_id ?? null;
     try {
       database.chatMessages.create({
         group_id: group.id,
@@ -246,6 +316,15 @@ async function handleAskWithAnthropic(
     const agent = new ExpenseBotAgent(env.ANTHROPIC_API_KEY, agentCtx);
 
     const finalResponse = await agent.run(`${userName}: ${question}`, historyMessages, bot);
+
+    if (agentCtx.question) {
+      await sendAgentQuestion(group.id, user.telegram_id, question, agentCtx.question);
+      const { question: asked, options: choices } = agentCtx.question;
+      persistAssistantReply(
+        [finalResponse, `${asked} [${choices.join(' | ')}]`].filter(Boolean).join('\n\n'),
+      );
+      return false;
+    }
 
     // Empty response means the agent chose to stay silent ([SKIP] signal)
     if (!finalResponse) return false;

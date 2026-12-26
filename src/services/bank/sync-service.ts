@@ -19,6 +19,7 @@ import { escapeHtml, neutralizeHtml } from '../../utils/html';
 import { createLogger } from '../../utils/logger.ts';
 import { convertAnyToEUR, formatAmount } from '../currency/converter';
 import { bankCardButtons, bankCardText as formatConfirmationCard } from './legacy-card';
+import { decodeTransactionMerchant, likelyTransactionMerchant } from './merchant-decoder';
 import { getOtpHint } from './otp-hints';
 import { cancelOtpRequest, registerOtpRequest } from './otp-manager';
 import { buildBankManageKeyboard, buildBankStatusText } from './panel-builder';
@@ -1130,7 +1131,13 @@ async function sendTodayCard(
   try {
     const amountInEur = convertAnyToEUR(claimed.amount, claimed.currency);
     const isLarge = amountInEur >= env.LARGE_TX_THRESHOLD_EUR;
-    const cardText = formatConfirmationCard(claimed, category, conn.display_name, isLarge);
+    const cardText = formatConfirmationCard(
+      claimed,
+      category,
+      conn.display_name,
+      isLarge,
+      likelyTransactionMerchant(claimed, group.id),
+    );
     const result = await withChatContext(
       group.telegram_group_id,
       conn.panel_message_thread_id,
@@ -1172,6 +1179,7 @@ async function pushAutomaticCards(
     // Skip cards for transactions from excluded accounts
     if (isFromExcludedAccount(inserted, conn.id)) continue;
 
+    await decodeTransactionMerchant(inserted, group.id);
     if (!keepLease()) return;
     await sendTodayCard(inserted, prefilled.category, conn, group);
   }
@@ -1196,7 +1204,13 @@ async function sendConfirmationCard(
   const amountInEur = convertAnyToEUR(tx.amount, tx.currency);
   const isLarge = amountInEur >= env.LARGE_TX_THRESHOLD_EUR;
 
-  const cardText = formatConfirmationCard(tx, category, conn.display_name, isLarge);
+  const cardText = formatConfirmationCard(
+    tx,
+    category,
+    conn.display_name,
+    isLarge,
+    likelyTransactionMerchant(tx, conn.group_id),
+  );
 
   const result = await sendMessage(cardText, {
     reply_markup: bankCardButtons(tx),

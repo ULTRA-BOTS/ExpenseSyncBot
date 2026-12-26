@@ -79,6 +79,14 @@ export async function sendRichMessage(
   );
 }
 
+/** Send a picture to the current chat. Same context, thread and retry rules as sendMessage. */
+export async function sendPhoto(photo: File, caption: string): Promise<TelegramMessage | null> {
+  const { chatId } = getContext();
+  return sendWithRetry('sendPhoto', () =>
+    getBot().api.sendPhoto({ chat_id: chatId, photo, caption }),
+  );
+}
+
 /**
  * Edit a message. Reads chatId from context.
  *

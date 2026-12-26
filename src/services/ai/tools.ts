@@ -52,6 +52,9 @@ export const READ_ONLY_TOOL_NAMES: Record<string, true> = {
   get_technical_analysis: true,
   get_recurring_patterns: true,
   find_missing_expenses: true,
+  web_search: true,
+  show_chart: true,
+  ask_user: true,
 };
 
 /**
@@ -293,7 +296,7 @@ export const TOOL_DEFINITIONS: OpenAI.ChatCompletionTool[] = fromAnthropicFormat
   {
     name: 'delete_expense',
     description:
-      'Delete expense(s) by ID. IMPORTANT: Always call get_expenses first to find the expense ID and show it to the user for confirmation before deleting. Pass an array to delete multiple at once. Note: this deletes from the local database only -- the user should run /sync afterwards to re-sync with Google Sheets.',
+      'Delete expense(s) by ID. IMPORTANT: Call get_expenses first to find the ID. When the user clearly points at one expense ("убери последнюю трату", "удали кофе за 300"), delete it at once and say what you deleted. Ask with ask_user only when several expenses fit or many would be deleted. Pass an array to delete multiple at once. The row is removed from both the database and Google Sheets: never tell the user to run /sync after it.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -496,7 +499,7 @@ export const TOOL_DEFINITIONS: OpenAI.ChatCompletionTool[] = fromAnthropicFormat
     description: `Sends a Markdown table to the chat as a native Telegram table.
 
 ALWAYS call this tool when you have tabular data (comparisons, category breakdowns, budgets, schedules, multi-column lists) — never skip it.
-Call IN PARALLEL with your text response. In the text, present the same data as a bullet list — never write raw Markdown table syntax there.`,
+The user sees the table itself: in the text do NOT repeat its rows. Add only what the table does not show (a conclusion, a total, a next step), or one short line. Never write raw Markdown table syntax in the text.`,
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -583,6 +586,75 @@ Call IN PARALLEL with your text response. In the text, present the same data as 
       },
     },
   },
+  {
+    name: 'web_search',
+    description:
+      "Search the web and get a short answer with source links. Use for things the bot data cannot know: what a merchant or subscription is, current prices and tariffs, fees, tax or bank rules. Do NOT use it for exchange rates (calculate has them) or for the group's own expenses. The query is public: never put names, account or card numbers, balances or other private data in it. Give the user the source links that support your answer, exactly as returned.",
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        query: {
+          type: 'string',
+          description:
+            'What to find out, as a full question with the place and date if they matter.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'show_chart',
+    description:
+      'Send a chart as a picture. Use when the user asks for a chart, or when a shape says more than numbers: shares by category (bar, largest first), change over weeks or months (line). Not for one or two numbers. Every value must come from tool results, all in one currency.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        type: {
+          type: 'string',
+          enum: ['bar', 'line'],
+          description: 'bar compares categories, line shows change over time',
+        },
+        title: { type: 'string', description: 'What the chart shows, with the period' },
+        unit: { type: 'string', description: 'Currency code or unit of all values, e.g. "EUR"' },
+        labels: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Categories or dates, up to 31. Fold small categories into "Остальное".',
+        },
+        series: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              values: { type: 'array', items: { type: 'number' } },
+            },
+            required: ['name', 'values'],
+          },
+          description: '1 to 3 series, one value per label',
+        },
+      },
+      required: ['type', 'title', 'labels', 'series'],
+    },
+  },
+  {
+    name: 'ask_user',
+    description:
+      'Ask the user a question with buttons. The ONLY way to ask for a confirmation or a choice. The buttons are sent after your reply and the pressed one comes back as the next message. After calling it, end your turn: write only what the user needs besides the question (never the question again), or exactly [SKIP].',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        question: { type: 'string', description: 'One short question, plain text' },
+        options: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            '2 to 6 button labels, each a complete answer of up to 40 characters, e.g. ["Удалить обе", "Только вторую", "Не удалять"]',
+        },
+      },
+      required: ['question', 'options'],
+    },
+  },
 ]);
 
 /**
@@ -612,5 +684,8 @@ export const TOOL_LABELS: Record<string, string> = {
   find_missing_expenses: 'Ищу пропущенные расходы',
   render_table: 'Отправляю таблицу',
   send_feedback: 'Отправляю фидбек',
+  web_search: 'Ищу в интернете',
+  show_chart: 'Рисую график',
+  ask_user: 'Уточняю',
   discover_tools: 'Подключаю инструменты',
 };

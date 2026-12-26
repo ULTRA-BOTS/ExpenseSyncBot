@@ -1,6 +1,7 @@
 /** Database singleton — initializes all repositories and exposes them via a shared `database` object */
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import { AdviceLogRepository } from './repositories/advice-log.repository';
+import { AgentQuestionsRepository } from './repositories/agent-questions.repository';
 import { AgentTrajectoryRepository } from './repositories/agent-trajectory.repository';
 import { AiUsageEventsRepository } from './repositories/ai-usage-events.repository';
 import { BankAccountsRepository } from './repositories/bank-accounts.repository';
@@ -11,6 +12,7 @@ import { BankTransactionsRepository } from './repositories/bank-transactions.rep
 import { type BudgetReadRepository, BudgetRepository } from './repositories/budget.repository';
 import { BudgetPromptRepository } from './repositories/budget-prompt.repository';
 import { CategoryRepository } from './repositories/category.repository';
+import { ChatActionsRepository } from './repositories/chat-actions.repository';
 import { ChatMessageRepository } from './repositories/chat-message.repository';
 import { DevTaskRepository } from './repositories/dev-task.repository';
 import { ExpenseRepository } from './repositories/expense.repository';
@@ -18,6 +20,7 @@ import { ExpenseItemsRepository } from './repositories/expense-items.repository'
 import { GroupRepository } from './repositories/group.repository';
 import { GroupMembersRepository } from './repositories/group-members.repository';
 import { GroupSpreadsheetRepository } from './repositories/group-spreadsheet.repository';
+import { MerchantDecodingsRepository } from './repositories/merchant-decodings.repository';
 import { MerchantRulesRepository } from './repositories/merchant-rules.repository';
 import { PendingExpenseRepository } from './repositories/pending-expense.repository';
 import { PhotoQueueRepository } from './repositories/photo-queue.repository';
@@ -44,6 +47,8 @@ export class DatabaseService {
   public budgetPrompts: BudgetPromptRepository;
   private _budgetWriter: BudgetRepository;
   public chatMessages: ChatMessageRepository;
+  public chatActions: ChatActionsRepository;
+  public agentQuestions: AgentQuestionsRepository;
   public photoQueue: PhotoQueueRepository;
   public receipts: ReceiptRepository;
   public receiptItems: ReceiptItemsRepository;
@@ -57,6 +62,7 @@ export class DatabaseService {
   public bankAccounts: BankAccountsRepository;
   public bankTransactions: BankTransactionsRepository;
   public merchantRules: MerchantRulesRepository;
+  public merchantDecodings: MerchantDecodingsRepository;
   public agentTrajectories: AgentTrajectoryRepository;
   public aiUsageEvents: AiUsageEventsRepository;
   public recurringPatterns: RecurringPatternRepository;
@@ -75,6 +81,8 @@ export class DatabaseService {
     this.budgetPrompts = new BudgetPromptRepository(this.db);
     _budgetWriterRef = this._budgetWriter;
     this.chatMessages = new ChatMessageRepository(this.db);
+    this.chatActions = new ChatActionsRepository(this.db);
+    this.agentQuestions = new AgentQuestionsRepository(this.db);
     this.photoQueue = new PhotoQueueRepository(this.db);
     this.receipts = new ReceiptRepository(this.db);
     this.receiptItems = new ReceiptItemsRepository(this.db);
@@ -90,6 +98,7 @@ export class DatabaseService {
     this.agentTrajectories = new AgentTrajectoryRepository(this.db);
     this.aiUsageEvents = new AiUsageEventsRepository(this.db);
     this.merchantRules = new MerchantRulesRepository(this.db);
+    this.merchantDecodings = new MerchantDecodingsRepository(this.db);
     this.recurringPatterns = new RecurringPatternRepository(this.db);
   }
 

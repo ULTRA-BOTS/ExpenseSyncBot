@@ -5,6 +5,7 @@
 import type Big from 'big.js';
 import { format } from 'date-fns';
 import { marked } from 'marked';
+import { z } from 'zod';
 import {
   BASE_CURRENCY,
   type CurrencyCode,
@@ -21,10 +22,12 @@ import { getErrorMessage } from '../../utils/error';
 import { createLogger } from '../../utils/logger.ts';
 import { normalizeArrayParam, resolvePeriodDates } from '../../utils/period';
 import { pluralize } from '../../utils/pluralize';
+import { decodingKey } from '../bank/merchant-descriptor';
 import { getBudgetManager } from '../budget-manager';
 import { evaluateCurrencyExpression } from '../currency/calculator';
 import { formatAmount, formatExchangeRatesForAI } from '../currency/converter';
 import { googleConn } from '../google/sheets';
+import { chartSchema } from '../render/chart-schema';
 import {
   applyGroupSetting,
   GROUP_SETTINGS,
@@ -35,6 +38,7 @@ import { executeGetBudgets } from './tool-executor/budgets-report';
 import { executeGetExpenses } from './tool-executor/expenses-report';
 import { executeGetTechnicalAnalysis } from './tool-executor/technical-analysis';
 import type { AgentContext, ToolResult } from './types';
+import { executeWebSearch } from './web-search';
 
 const logger = createLogger('tool-executor');
 const activeBankDeletes = new Map<string, Promise<ToolResult>>();
@@ -70,6 +74,9 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
   find_missing_expenses: ({ input, ctx }) => executeFindMissingExpenses(input, ctx),
   render_table: ({ input, ctx }) => executeRenderTable(input, ctx),
   send_feedback: ({ input, ctx }) => executeSendFeedback(input, ctx),
+  web_search: ({ input }) => executeWebSearch(input),
+  show_chart: ({ input, ctx }) => executeShowChart(input, ctx),
+  ask_user: ({ input, ctx }) => executeAskUser(input, ctx),
 };
 
 /** Tools that read or write expense/budget data first pull the latest state from the sheet. */
@@ -853,6 +860,7 @@ function executeGetBankTransactions(input: Record<string, unknown>, ctx: AgentCo
       amount: tx.amount,
       currency: tx.currency,
       merchant: tx.merchant_normalized ?? tx.merchant,
+      ...merchantReadings(tx, ctx.groupId),
       category_suggestion: null,
       status: tx.status,
       sign_type: tx.sign_type,
@@ -1083,7 +1091,10 @@ function executeManageRecurringPatternSingle(
 
 // === Render tools ===
 
-function executeRenderTable(input: Record<string, unknown>, ctx: AgentContext): ToolResult {
+async function executeRenderTable(
+  input: Record<string, unknown>,
+  ctx: AgentContext,
+): Promise<ToolResult> {
   if (!ctx.sendTable) {
     return { success: false, error: 'Table sending not available in this context.' };
   }
@@ -1106,11 +1117,60 @@ function executeRenderTable(input: Record<string, unknown>, ctx: AgentContext): 
     };
   }
 
-  ctx
-    .sendTable({ title, markdown, caption })
-    .catch((err: Error) => logger.error({ err }, 'render_table: failed to send'));
+  try {
+    await ctx.sendTable({ title, markdown, caption });
+  } catch (err) {
+    logger.error({ err }, 'render_table: failed to send');
+    return { success: false, error: 'The table was NOT sent. Give the figures in text instead.' };
+  }
 
-  return { success: true, output: 'Таблица будет отправлена в чат.' };
+  return {
+    success: true,
+    output: 'The table is sent to the chat. Do not repeat its rows in the text.',
+  };
+}
+
+/** What a cryptic merchant probably is; guesses, so the AI must word them as such. */
+function merchantReadings(tx: BankTransaction, groupId: number) {
+  if (!tx.merchant || tx.merchant_normalized) return {};
+  const key = decodingKey(tx.merchant, tx.mcc);
+  const guesses = key ? database.merchantDecodings.find(groupId, key) : null;
+  return guesses?.length ? { probable_merchant_guesses: guesses } : {};
+}
+
+async function executeShowChart(
+  input: Record<string, unknown>,
+  ctx: AgentContext,
+): Promise<ToolResult> {
+  if (!ctx.sendChart) return { success: false, error: 'Charts are not available here.' };
+  const chart = chartSchema.safeParse(input);
+  if (!chart.success) return { success: false, error: z.prettifyError(chart.error) };
+  try {
+    await ctx.sendChart(chart.data);
+  } catch (err) {
+    logger.error({ err }, 'Chart was not sent');
+    return { success: false, error: 'The chart was NOT sent. Give the figures in text instead.' };
+  }
+  return {
+    success: true,
+    output: 'The chart is sent to the chat. Do not list its values in the text.',
+  };
+}
+
+const questionSchema = z.object({
+  question: z.string().trim().min(1).max(500),
+  options: z.array(z.string().trim().min(1).max(60)).min(2).max(6),
+});
+
+function executeAskUser(input: Record<string, unknown>, ctx: AgentContext): ToolResult {
+  const question = questionSchema.safeParse(input);
+  if (!question.success) return { success: false, error: z.prettifyError(question.error) };
+  ctx.question = question.data;
+  return {
+    success: true,
+    output:
+      'The question with its buttons goes out right after your reply. End your turn now: no more tools, do not repeat the question; answer [SKIP] if there is nothing else to say.',
+  };
 }
 
 // === Feedback tool ===

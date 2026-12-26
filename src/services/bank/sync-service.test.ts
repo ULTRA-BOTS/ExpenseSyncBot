@@ -383,6 +383,7 @@ mock.module('../../database', () => ({
         store.transactions.filter((t) => t.connection_id === id && t.status === 'pending'),
       updateStatus: mock(() => undefined),
     },
+    merchantDecodings: { find: () => null },
     merchantRules: {
       findApproved: () => [],
     },

@@ -32,6 +32,7 @@ export const HYBRID_CORE_TOOLS: readonly string[] = [
   'render_table',
   'set_custom_prompt',
   'get_bank_balances',
+  'ask_user',
 ];
 
 /** Lazy mode keeps only the calculator: rule 7 sends all arithmetic to it. */
@@ -68,6 +69,9 @@ export const TOOL_INDEX_LINES: Record<string, string> = {
   get_technical_analysis: 'spending trends, forecasts and unusual spikes',
   get_recurring_patterns: 'recurring expenses (rent, subscriptions) and their status',
   manage_recurring_pattern: 'pause, resume, dismiss or delete recurring patterns',
+  web_search: 'look something up on the web (merchants, prices, rules)',
+  show_chart: 'send a bar or line chart as a picture',
+  ask_user: 'ask the user a question with buttons (the only way to ask for a choice)',
   find_missing_expenses: 'bank debits that are not recorded as expenses',
 };
 

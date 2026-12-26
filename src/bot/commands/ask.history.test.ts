@@ -47,6 +47,11 @@ const getRecentBeforeMock = mock(
 );
 const pruneMock = mock(() => 0);
 
+const recordActionMock = mock((_group: number, _thread: number | null, _summary: string) => {});
+const recentActionsMock = mock((_group: number, _thread: number | null, _limit: number) => [
+  { summary: 'expense saved: 13 EUR', created_at: '2026-12-25 23:55:10' },
+]);
+
 mock.module('../../database', () => ({
   database: {
     groups: {
@@ -63,6 +68,8 @@ mock.module('../../database', () => ({
       pruneOldMessagesIfNeeded: pruneMock,
     },
     adviceLogs: { create: mock(), getRecentTopics: mock(() => []) },
+    chatActions: { record: recordActionMock, recent: recentActionsMock },
+    agentQuestions: { create: mock(() => 42), closeOpen: () => {} },
   },
 }));
 
@@ -448,5 +455,45 @@ describe('handleAskQuestion — render_table delivery', () => {
 
     expect(withChatContextMock).toHaveBeenLastCalledWith(-100, 42, expect.any(Function));
     expect(sendTableMessageMock).toHaveBeenCalledWith(table);
+  });
+});
+
+describe('handleAskQuestion — what was done and button questions', () => {
+  test('the agent gets the actions already done in this topic and can record new ones', async () => {
+    activeGroup = makeGroup(42);
+    await handleAskQuestion(fakeCtx(true, 42), 'убери', fakeBot(), true);
+
+    expect(recentActionsMock.mock.calls.at(-1)?.slice(0, 2)).toEqual([1, 42]);
+    expect(capturedAgentContexts[0]?.recentActions).toEqual([
+      '2026-12-25 23:55 UTC — expense saved: 13 EUR',
+    ]);
+    capturedAgentContexts[0]?.onAction?.('delete_expense: done');
+    expect(recordActionMock).toHaveBeenLastCalledWith(1, 42, 'delete_expense: done');
+  });
+
+  test('a question goes out with buttons, is stored in history and triggers no advice', async () => {
+    agentRunMock.mockImplementation(async () => {
+      const context = capturedAgentContexts.at(-1);
+      if (context) context.question = { question: 'Какую удалить?', options: ['13 €', '20 €'] };
+      return '';
+    });
+    await handleAskQuestion(fakeCtx(false), 'удали трату', fakeBot(), true);
+
+    expect(sendMessageMock.mock.calls.at(-1) as unknown[]).toEqual([
+      'Какую удалить?',
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '13 €', callback_data: 'ask:42:0' }],
+            [{ text: '20 €', callback_data: 'ask:42:1' }],
+          ],
+        },
+      },
+    ]);
+    expect(createHistoryMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      role: 'assistant',
+      content: 'Какую удалить? [13 € | 20 €]',
+    });
+    expect(checkSmartTriggersMock).not.toHaveBeenCalled();
   });
 });
