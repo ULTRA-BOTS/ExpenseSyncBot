@@ -125,10 +125,13 @@ function dialogueTurns(
   );
 }
 
+/** Up to fifteen actions go into every prompt of the chat. */
+const MAX_ACTION_CHARS = 600;
+
 /** A sent table is remembered with its data; any other change by the result its tool reported. */
 function actionSummary(name: string, input: Record<string, unknown>, result: ToolResult): string {
   const detail = name === 'render_table' ? input['markdown'] : (result.output ?? result.summary);
-  return `${name}: ${detail ?? 'done'}`;
+  return `${name}: ${String(detail ?? 'done').slice(0, MAX_ACTION_CHARS)}`;
 }
 
 const MAX_API_RETRIES = 2; // 3 attempts total (1 initial + 2 retries)
@@ -343,7 +346,8 @@ export class ExpenseBotAgent {
       debugCtx?.logFinal(answer.text, answer.toolCount);
       debugCtx?.flush();
       this.recordTrajectory('silent');
-      await writer.deleteSentMessage();
+      // Next to a question the work log stays: it is the user's only record of a change just made.
+      if (!this.writeToolRan) await writer.deleteSentMessage();
       return '';
     }
 
@@ -408,7 +412,9 @@ export class ExpenseBotAgent {
     let needsButtons = verdict === 'typed_confirmation';
     // Without time for a full round the re-run would replace the reply with a timeout error.
     const timeLeft = RUN_DEADLINE_MS - (this.now() - this.trajectory.startedAt);
-    if (!this.writeToolRan && timeLeft > FINAL_ROUND_RESERVE_MS) {
+    // After the stall guard ended the tool rounds a re-run could only claim the action, not do it.
+    const canRerun = !this.writeToolRan && this.trajectory.finalizeReason === null;
+    if (canRerun && timeLeft > FINAL_ROUND_RESERVE_MS) {
       const retry = await this.rerunWithNote({
         messages,
         writer,
@@ -424,8 +430,9 @@ export class ExpenseBotAgent {
       answer.assistantMessage = retry.assistantMessage;
       needsButtons = asksToTypeConfirmation(answer.text);
     }
-    if (!this.ctx.question && needsButtons) {
-      this.ctx.question = { question: confirmationQuestion(answer.text), options: ['Да', 'Нет'] };
+    const question = needsButtons ? confirmationQuestion(answer.text) : null;
+    if (!this.ctx.question && question) {
+      this.ctx.question = { question, options: ['Да', 'Нет'] };
     }
   }
 

@@ -22,7 +22,7 @@ export interface ReplyToJudge {
 
 /** "Напишите «да»", "ответь да", "reply yes". */
 const TYPED_CONFIRMATION =
-  /(?:напиш|ответ|скаж|пришл|подтверд)[а-яё]*\s+(?:мне\s+)?[«"'“„]?(?:да|ок|окей)(?![а-яё])|\b(?:reply|type|write|say|answer)\s+(?:me\s+)?["'“]?yes\b/iu;
+  /(?<![а-яё])(?:напиши|ответь|скажи|пришли|подтверди)(?:те)?\s+(?:мне\s+)?[«"'“„]?(?:да|ок|окей)(?![а-яё])|\b(?:reply|type|write|say|answer)\s+(?:me\s+)?["'“]?yes\b/iu;
 const ASKS_SOMETHING = /\?|(?:уточни|напиши|укажи|скажи|выбери)(?:те)?(?![а-яё])/iu;
 
 /** How sure Jev must be before a finished reply is thrown away. */
@@ -34,11 +34,13 @@ export function asksToTypeConfirmation(reply: string): boolean {
   return TYPED_CONFIRMATION.test(reply);
 }
 
-/** What the buttons confirm: the last question of the reply, else a general one. */
-export function confirmationQuestion(reply: string): string {
-  const sentences = stripAllHtml(reply).match(/[^.!?\n]+\?/g);
-  const last = sentences?.at(-1)?.trim();
-  return last && last.length <= 300 ? last : 'Подтверждаешь?';
+/** What the buttons confirm: the last question of the reply; null when it names none. */
+export function confirmationQuestion(reply: string): string | null {
+  const last = stripAllHtml(reply)
+    .match(/[^.!?\n]+\?/g)
+    ?.at(-1)
+    ?.trim();
+  return last && last.length <= 300 ? last : null;
 }
 
 export async function judgeReply(
@@ -60,7 +62,7 @@ export async function judgeReply(
           role: turn.role,
           text: turn.text.slice(0, MAX_TURN_CHARS),
         })),
-        recentActions: input.recentActions,
+        recentActions: input.recentActions.map((action) => action.slice(0, 300)),
         userMessage: input.userMessage.slice(0, MAX_TURN_CHARS),
         reply: input.reply.slice(0, 3000),
       },

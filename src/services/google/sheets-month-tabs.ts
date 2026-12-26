@@ -155,6 +155,18 @@ function parseBudgetLimit(cell: unknown): number {
   return Number.parseFloat(normalized);
 }
 
+/** A broken limit (#DIV/0!) or currency is a row to fix, not a deleted budget. */
+function assertReadable(rows: unknown[][]): void {
+  for (const [category, limit, currency] of rows) {
+    if (!String(category ?? '').trim()) continue;
+    const badLimit = String(limit ?? '').trim() !== '' && Number.isNaN(parseBudgetLimit(limit));
+    const code = String(currency ?? '').trim();
+    if (badLimit || (code && !/^[A-Za-z]{3}$/.test(code))) {
+      throw new Error(`Budget row "${category}" has an unreadable limit or currency`);
+    }
+  }
+}
+
 /**
  * Read all budget rows from a monthly tab. A failed read returns no rows, which looks like an empty
  * tab: a caller that deletes what the tab lacks must pass `throwOnError`.
@@ -181,6 +193,7 @@ export async function readMonthBudget(
     );
 
     const rows = response.data.values ?? [];
+    if (options?.throwOnError) assertReadable(rows);
     return rows
       .filter((r) => r.length >= 2)
       .map(([category, limitStr, currencyStr]) => ({

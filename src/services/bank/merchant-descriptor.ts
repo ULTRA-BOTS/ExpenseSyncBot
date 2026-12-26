@@ -19,8 +19,12 @@ export function publicDescriptor(raw: string): string | null {
   return (cleaned.match(/\p{L}/gu)?.length ?? 0) >= 3 ? cleaned : null;
 }
 
+/** Money transfers: the counterparty may be a person. */
+const TRANSFER_MCCS = new Set([4829, 6012, 6536, 6537, 6538, 6540]);
+
 /** Order numbers differ in every charge of one shop, so they are not part of the key. */
 export function decodingKey(merchantName: string, mcc: number | null): string | null {
+  if (!mcc || TRANSFER_MCCS.has(mcc)) return null;
   const descriptor = publicDescriptor(merchantName);
-  return descriptor && mcc ? `${descriptor.toLowerCase()}|${mcc}` : null;
+  return descriptor ? `${descriptor.toLowerCase()}|${mcc}` : null;
 }

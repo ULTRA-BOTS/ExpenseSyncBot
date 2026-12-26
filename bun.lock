@@ -17,7 +17,7 @@
         "pino": "^10.3.1",
         "qr": "^0.5.2",
         "sharp": "^0.35.5",
-        "telegram-bot-kit": "github:ULTRA-BOTS/telegram-bot-kit#v0.2.0",
+        "telegram-bot-kit": "github:ULTRA-BOTS/telegram-bot-kit#v0.2.1",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -425,7 +425,7 @@
 
     "strip-json-comments": ["strip-json-comments@5.0.3", "", {}, "sha512-1tB5mhVo7U+ETBKNf92xT4hrQa3pm0MZ0PQvuDnWgAAGHDsfp4lPSpiS6psrSiet87wyGPh9ft6wmhOMQ0hDiw=="],
 
-    "telegram-bot-kit": ["telegram-bot-kit@github:ULTRA-BOTS/telegram-bot-kit#482dac3", {}, "ULTRA-BOTS-telegram-bot-kit-482dac3", "sha512-M1E/PKoUW6diL5OWHKrxzj8BMAwrNIDi//coe9V2h2vKAcKevP824lzeEdeHQfmKf8Fg1Pnr5Mwv2j2XIuwPGQ=="],
+    "telegram-bot-kit": ["telegram-bot-kit@github:ULTRA-BOTS/telegram-bot-kit#dcfeb04", {}, "ULTRA-BOTS-telegram-bot-kit-dcfeb04", "sha512-ehiNCnNb1o7ZDDzlghdHyS8V+QEhHJrXttvqerwYlco2PZ3ggUYuNxMPYS0+8Bej+6AAU6ydCgc+L87cGl3kjQ=="],
 
     "thread-stream": ["thread-stream@4.0.0", "", { "dependencies": { "real-require": "^0.2.0" } }, "sha512-4iMVL6HAINXWf1ZKZjIPcz5wYaOdPhtO8ATvZ+Xqp3BTdaqtAwQkNmKORqcIo5YkQqGXq5cwfswDwMqqQNrpJA=="],
 

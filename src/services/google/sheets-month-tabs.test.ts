@@ -236,6 +236,15 @@ describe('readMonthBudget', () => {
     expect(rows.map((row) => row.category)).toEqual(['Food', 'Rent']);
   });
 
+  test.each([
+    ['Food', '#DIV/0!', 'EUR'],
+    ['Food', 500, 978],
+  ])('a broken row %p stops the sync instead of deleting the budget', async (...row) => {
+    mockValuesGet.mockResolvedValueOnce({ data: { values: [row] } });
+    const read = readMonthBudget(TEST_CONN, TEST_SPREADSHEET, 'Apr', { throwOnError: true });
+    await expect(read).rejects.toThrow('unreadable');
+  });
+
   test('a failed read throws when the caller asks for it', async () => {
     mockValuesGet.mockRejectedValueOnce(new Error('sheet unavailable'));
     const read = readMonthBudget(TEST_CONN, TEST_SPREADSHEET, 'Apr', { throwOnError: true });

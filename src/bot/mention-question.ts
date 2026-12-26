@@ -26,6 +26,6 @@ export function isAddressedToBot(
   const name = botUsername.toLowerCase();
   return (
     message.reply_to_message?.from?.username?.toLowerCase() === name ||
-    (message.caption?.toLowerCase().includes(`@${name}`) ?? false)
+    new RegExp(`@${name}(?!\\w)`, 'i').test(message.caption ?? '')
   );
 }

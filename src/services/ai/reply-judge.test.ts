@@ -41,6 +41,7 @@ describe('asksToTypeConfirmation', () => {
     'Скажи, если нужно ещё.',
     'Напиши дату покупки.',
     'Да, удалил.',
+    'Ты ответил «Да» — удалил кофе.',
   ])('accepts %p', (reply) => expect(asksToTypeConfirmation(reply)).toBe(false));
 });
 

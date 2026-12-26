@@ -4,11 +4,14 @@ import { createMockLogger } from '../../../test-utils/mocks/logger';
 
 const logMock = createMockLogger();
 mock.module('../../../utils/logger.ts', () => ({ createLogger: () => logMock, logger: logMock }));
+const sender = await import('../../../services/bank/telegram-sender');
 mock.module('../../../services/bank/telegram-sender', () => ({
+  ...sender,
   editMessageText: async () => null,
 }));
 const askAgent = mock(async (..._args: unknown[]) => {});
-mock.module('../../commands/ask', () => ({ askAgent }));
+const ask = await import('../../commands/ask');
+mock.module('../../commands/ask', () => ({ ...ask, askAgent }));
 const { database } = await import('../../../database');
 const { handleAgentQuestionAnswer } = await import('./agent-question');
 

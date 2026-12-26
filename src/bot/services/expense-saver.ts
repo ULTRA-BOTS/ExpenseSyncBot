@@ -157,7 +157,7 @@ export async function saveExpenseBatch(
     recordChatAction(
       groupId,
       chatStorage.getStore()?.threadId ?? null,
-      `expense saved from the user's message: ${e.date} | ${e.category} | ${e.amount} ${e.currency} | ${e.comment}`,
+      `expense saved from a message of user #${userId}: ${e.date} | ${e.category} | ${e.amount} ${e.currency} | ${e.comment}`,
     );
   }
 

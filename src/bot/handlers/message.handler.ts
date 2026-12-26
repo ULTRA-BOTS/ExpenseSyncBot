@@ -475,9 +475,13 @@ function isSpokenExpense(
   parsedLines: Array<ParsedExpense | null>,
   groupId: number,
 ): boolean {
-  if (voice.uncertain) return false;
+  // A question, or a second amount in the same breath, needs the AI to take it apart.
+  if (voice.uncertain || voice.text.includes('?')) return false;
   return parsedLines.every(
-    (parsed) => parsed?.category && database.categories.exists(groupId, parsed.category),
+    (parsed) =>
+      parsed?.category &&
+      !/\d/.test(parsed.comment) &&
+      database.categories.exists(groupId, parsed.category),
   );
 }
 

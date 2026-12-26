@@ -82,6 +82,10 @@ test('a transfer without an industry code never reaches the web', async () => {
   expect(lookup).not.toHaveBeenCalled();
 });
 
+test('a transfer is not decoded: the other side may be a person', () => {
+  expect(decodingKey('PRENOS MARKO MARKOVIC', 4829)).toBeNull();
+});
+
 test('charges of one shop share a key whatever the order number', () => {
   expect(decodingKey('WLT*BGD 2411250915', 5812)).toBe('wlt*bgd|5812');
   expect(decodingKey('WLT*BGD 2512260101', 5812)).toBe('wlt*bgd|5812');

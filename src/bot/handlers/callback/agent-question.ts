@@ -1,6 +1,7 @@
 /** Button answers to the AI's questions: the chosen option goes back to the agent as the user's turn */
 
 import { database } from '../../../database';
+import type { StoredAgentQuestion } from '../../../database/repositories/agent-questions.repository';
 import { editMessageText } from '../../../services/bank/telegram-sender';
 import { chatStorage } from '../../../utils/chat-context';
 import { neutralizeHtml } from '../../../utils/html';
@@ -9,14 +10,26 @@ import { parseIntSegment, type RouteHandler } from './shared';
 
 const logger = createLogger('agent-question');
 
+/** Anonymous admins write as this account but press buttons as themselves. */
+const ANONYMOUS_ADMIN_ID = 1087968824;
+
+function openQuestion(chatId: number | undefined, questionId: number | null) {
+  const group = chatId ? database.groups.findByTelegramGroupId(chatId) : null;
+  return group && questionId !== null
+    ? database.agentQuestions.findOpen(questionId, group.id)
+    : null;
+}
+
+function mayAnswer(asked: StoredAgentQuestion, userId: number): boolean {
+  return asked.requesterId === userId || asked.requesterId === ANONYMOUS_ADMIN_ID;
+}
+
 export const handleAgentQuestionAnswer: RouteHandler = async ({ ctx, params, bot, chatId }) => {
   const questionId = parseIntSegment(params[0]);
   const optionIndex = parseIntSegment(params[1]);
-  const group = chatId ? database.groups.findByTelegramGroupId(chatId) : null;
-  const asked =
-    group && questionId !== null ? database.agentQuestions.findOpen(questionId, group.id) : null;
+  const asked = openQuestion(chatId, questionId);
   const option = optionIndex === null ? undefined : asked?.options[optionIndex];
-  if (asked && asked.requesterId !== ctx.from.id) {
+  if (asked && !mayAnswer(asked, ctx.from.id)) {
     await ctx.answerCallbackQuery({ text: 'Это вопрос не тебе' });
     return;
   }
@@ -44,7 +57,11 @@ export const handleAgentQuestionAnswer: RouteHandler = async ({ ctx, params, bot
       threadId: chatStorage.getStore()?.threadId ?? undefined,
       from: ctx.from,
     },
-    `[Кнопка] ${asked.question} — ${option}\n[Исходный запрос, только для контекста: уже сделанное по нему не повторяй] ${asked.request}`,
+    [
+      `[Кнопка] ${asked.question} — ${option}`,
+      `[Вопрос задан ${asked.askedAt} UTC: «последняя» и подобное считай на это время, более поздние записи не трогай]`,
+      `[Исходный запрос, только для контекста: уже сделанное по нему не повторяй] ${asked.request}`,
+    ].join('\n'),
     bot,
     { isMention: true },
   );

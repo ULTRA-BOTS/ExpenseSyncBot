@@ -3,6 +3,7 @@
  * four readings; Jev picks the likeliest one for this group, whose habits only Jev sees. The result
  * is a labelled guess on the card: the bank's own string and the saved expense never change.
  */
+import { hasPrivateData } from 'telegram-bot-kit/web-search';
 import { z } from 'zod';
 import { env } from '../../config/env';
 import { database } from '../../database';
@@ -23,7 +24,7 @@ const KNOWN_TTL_MS = 90 * 86_400_000;
 const UNKNOWN_TTL_MS = 7 * 86_400_000;
 const FAILED_TTL_MS = 3_600_000;
 /** How long a card waits for the first decoding of its merchant. */
-const CARD_PATIENCE_MS = 12_000;
+const CARD_PATIENCE_MS = 5_000;
 const MIN_SHOWN_PROBABILITY = 0.5;
 const CONFIDENT_PROBABILITY = 0.85;
 const MODEL_TIMEOUT_MS = 20_000;
@@ -72,20 +73,27 @@ Answer with a JSON array only: [{"name": "brand or shop name", "description": "w
 /** What this group usually pays for: the evidence that separates equally plausible readings. */
 function groupHabits(input: DecodeInput) {
   return {
-    frequentExpenses: database.queryAll<{ category: string; comment: string; times: number }>(
-      `SELECT category, comment, COUNT(*) AS times FROM expenses
+    frequentExpenses: database
+      .queryAll<{ category: string; comment: string; times: number }>(
+        `SELECT category, comment, COUNT(*) AS times FROM expenses
        WHERE group_id = ? AND date >= date('now', '-180 days')
        GROUP BY category, comment ORDER BY times DESC LIMIT 40`,
-      input.groupId,
-    ),
-    sameIndustryMerchants: database.queryAll<{ merchant: string; times: number }>(
-      `SELECT COALESCE(bt.merchant_normalized, bt.merchant) AS merchant, COUNT(*) AS times
+        input.groupId,
+      )
+      .filter((expense) => !hasPrivateData(expense.comment)),
+    sameIndustryMerchants: database
+      .queryAll<{ merchant: string; times: number }>(
+        `SELECT COALESCE(bt.merchant_normalized, bt.merchant) AS merchant, COUNT(*) AS times
        FROM bank_transactions bt JOIN bank_connections bc ON bc.id = bt.connection_id
        WHERE bc.group_id = ? AND bt.mcc = ? AND bt.merchant IS NOT NULL
        GROUP BY 1 ORDER BY times DESC LIMIT 15`,
-      input.groupId,
-      input.mcc,
-    ),
+        input.groupId,
+        input.mcc,
+      )
+      .flatMap(({ merchant, times }) => {
+        const name = publicDescriptor(merchant);
+        return name ? [{ merchant: name, times }] : [];
+      }),
   };
 }
 

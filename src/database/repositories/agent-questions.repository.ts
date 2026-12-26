@@ -15,6 +15,11 @@ export interface StoredAgentQuestion extends AgentQuestion {
   requesterId: number;
 }
 
+export interface OpenAgentQuestion extends StoredAgentQuestion {
+  /** UTC, `YYYY-MM-DD HH:MM:SS`. */
+  askedAt: string;
+}
+
 const optionsCodec = jsonCodec(z.array(z.string()));
 
 export class AgentQuestionsRepository {
@@ -39,13 +44,19 @@ export class AgentQuestionsRepository {
   }
 
   /** An open question of the group; null when it is unknown, foreign or already answered. */
-  findOpen(id: number, groupId: number): StoredAgentQuestion | null {
+  findOpen(id: number, groupId: number): OpenAgentQuestion | null {
     const row = this.db
       .query<
-        { request: string; question: string; options_json: string; requester_telegram_id: number },
+        {
+          request: string;
+          question: string;
+          options_json: string;
+          requester_telegram_id: number;
+          created_at: string;
+        },
         [number, number]
       >(
-        `SELECT request, question, options_json, requester_telegram_id FROM agent_questions
+        `SELECT request, question, options_json, requester_telegram_id, created_at FROM agent_questions
          WHERE id = ? AND group_id = ? AND answered = 0`,
       )
       .get(id, groupId);
@@ -55,6 +66,7 @@ export class AgentQuestionsRepository {
           question: row.question,
           options: optionsCodec.parse(row.options_json),
           requesterId: row.requester_telegram_id,
+          askedAt: row.created_at,
         }
       : null;
   }
