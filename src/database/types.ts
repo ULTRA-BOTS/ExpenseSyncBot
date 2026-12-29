@@ -406,11 +406,18 @@ interface OwnAccountTransferLeg {
   currency: string;
 }
 
+export interface CardSettlementBatch {
+  purchaseMovementIds: string[];
+  /** Raw provider transaction IDs for set membership; never normalized movement lookup links. */
+  conversionTransactionIds: number[];
+}
+
 export interface OwnAccountTransfer {
   date: string;
   kind?: 'transfer' | 'card_conversion' | 'currency_exchange';
   purchaseMovementId?: string;
-  classificationReason?: 'external_reference' | 'ambiguous' | 'unmatched';
+  purchaseBatch?: CardSettlementBatch;
+  classificationReason?: 'external_reference' | 'ambiguous' | 'unmatched' | 'association_pending';
   from: OwnAccountTransferLeg;
   to: OwnAccountTransferLeg;
 }
