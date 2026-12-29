@@ -244,7 +244,7 @@
       "type": "table",
       "name": "bank_connections",
       "tbl_name": "bank_connections",
-      "sql": "CREATE TABLE bank_connections (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,\n            bank_name TEXT NOT NULL,\n            display_name TEXT NOT NULL,\n            status TEXT NOT NULL DEFAULT 'setup'\n              CHECK(status IN ('setup', 'active', 'disconnected')),\n            consecutive_failures INTEGER NOT NULL DEFAULT 0,\n            last_sync_at TEXT,\n            last_error TEXT,\n            panel_message_id INTEGER,\n            panel_message_thread_id INTEGER,\n            created_at TEXT NOT NULL DEFAULT (datetime('now')),\n            UNIQUE(group_id, bank_name)\n          )"
+      "sql": "CREATE TABLE bank_connections (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,\n            bank_name TEXT NOT NULL,\n            display_name TEXT NOT NULL,\n            status TEXT NOT NULL DEFAULT 'setup'\n              CHECK(status IN ('setup', 'active', 'disconnected')),\n            consecutive_failures INTEGER NOT NULL DEFAULT 0,\n            last_sync_at TEXT,\n            last_error TEXT,\n            panel_message_id INTEGER,\n            panel_message_thread_id INTEGER,\n            created_at TEXT NOT NULL DEFAULT (datetime('now')), sync_incomplete INTEGER NOT NULL DEFAULT 0 CHECK(sync_incomplete IN (0,1)),\n            UNIQUE(group_id, bank_name)\n          )"
     },
     {
       "type": "index",
@@ -689,6 +689,84 @@
       "name": "sqlite_autoindex_merchant_lookup_cache_1",
       "tbl_name": "merchant_lookup_cache",
       "sql": null
+    },
+    {
+      "type": "table",
+      "name": "bank_tbc_incomplete_identities",
+      "tbl_name": "bank_tbc_incomplete_identities",
+      "sql": "CREATE TABLE bank_tbc_incomplete_identities (\n        connection_id INTEGER NOT NULL REFERENCES bank_connections(id),\n        legacy_candidate_id TEXT NOT NULL, first_seen_at TEXT NOT NULL,\n        PRIMARY KEY(connection_id, legacy_candidate_id)\n      )"
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_bank_tbc_incomplete_identities_1",
+      "tbl_name": "bank_tbc_incomplete_identities",
+      "sql": null
+    },
+    {
+      "type": "table",
+      "name": "bank_tbc_unresolved_observations",
+      "tbl_name": "bank_tbc_unresolved_observations",
+      "sql": "CREATE TABLE bank_tbc_unresolved_observations (\n        connection_id INTEGER NOT NULL, observation_key TEXT NOT NULL,\n        legacy_candidate_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        amount REAL NOT NULL, currency TEXT NOT NULL, financial_date TEXT NOT NULL,\n        source_identity TEXT NOT NULL, source_json TEXT NOT NULL CHECK(json_valid(source_json)),\n        first_seen_at TEXT NOT NULL, PRIMARY KEY(connection_id, observation_key),\n        FOREIGN KEY(connection_id, legacy_candidate_id)\n          REFERENCES bank_tbc_incomplete_identities(connection_id, legacy_candidate_id)\n      )"
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_bank_tbc_unresolved_observations_1",
+      "tbl_name": "bank_tbc_unresolved_observations",
+      "sql": null
+    },
+    {
+      "type": "table",
+      "name": "bank_tbc_incomplete_coverage",
+      "tbl_name": "bank_tbc_incomplete_coverage",
+      "sql": "CREATE TABLE bank_tbc_incomplete_coverage (\n        connection_id INTEGER NOT NULL, legacy_candidate_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        from_date TEXT NOT NULL, to_date TEXT NOT NULL,\n        PRIMARY KEY(connection_id, legacy_candidate_id, account_id),\n        FOREIGN KEY(connection_id, legacy_candidate_id)\n          REFERENCES bank_tbc_incomplete_identities(connection_id, legacy_candidate_id)\n      )"
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_bank_tbc_incomplete_coverage_1",
+      "tbl_name": "bank_tbc_incomplete_coverage",
+      "sql": null
+    },
+    {
+      "type": "view",
+      "name": "bank_tbc_protected_transactions",
+      "tbl_name": "bank_tbc_protected_transactions",
+      "sql": "CREATE VIEW bank_tbc_protected_transactions AS\n        SELECT bt.id FROM bank_transactions bt JOIN bank_tbc_incomplete_identities unresolved\n        ON unresolved.connection_id = bt.connection_id AND (\n          unresolved.legacy_candidate_id = bt.external_id OR\n          CASE WHEN json_valid(bt.raw_data) THEN unresolved.legacy_candidate_id IN (\n            json_extract(bt.raw_data,'$.own_transfer.from.externalId'),\n            json_extract(bt.raw_data,'$.own_transfer.to.externalId')\n          ) ELSE 0 END\n        )"
+    },
+    {
+      "type": "view",
+      "name": "bank_tbc_protected_proposals",
+      "tbl_name": "bank_tbc_protected_proposals",
+      "sql": "CREATE VIEW bank_tbc_protected_proposals AS\n        SELECT proposal.id, proposal.batch_id FROM bank_proposal_items proposal\n        WHERE EXISTS (\n          SELECT 1 FROM json_each(proposal.payload_json) field, json_each(CASE WHEN field.type='array' THEN field.value ELSE '[]' END) member\n          JOIN bank_tbc_protected_transactions protected ON protected.id = member.value\n          WHERE field.key IN ('transactionIds','matchedTransactionIds','evidenceTransactionIds','refundTransactionIds')\n        )"
+    },
+    {
+      "type": "trigger",
+      "name": "bank_tbc_protect_insert",
+      "tbl_name": "bank_transactions",
+      "sql": "CREATE TRIGGER bank_tbc_protect_insert BEFORE INSERT ON bank_transactions\n      WHEN EXISTS (SELECT 1 FROM bank_tbc_incomplete_identities WHERE connection_id=NEW.connection_id AND (legacy_candidate_id=NEW.external_id OR\n        CASE WHEN json_valid(NEW.raw_data) THEN legacy_candidate_id IN (\n          json_extract(NEW.raw_data,'$.own_transfer.from.externalId'), json_extract(NEW.raw_data,'$.own_transfer.to.externalId')\n        ) ELSE 0 END))\n      BEGIN SELECT RAISE(ABORT, 'Unresolved TBC legacy identity is protected'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "bank_tbc_protect_update",
+      "tbl_name": "bank_transactions",
+      "sql": "CREATE TRIGGER bank_tbc_protect_update BEFORE UPDATE ON bank_transactions\n      WHEN OLD.id IN (SELECT id FROM bank_tbc_protected_transactions)\n        OR EXISTS (SELECT 1 FROM bank_tbc_incomplete_identities WHERE connection_id=NEW.connection_id AND (legacy_candidate_id=NEW.external_id OR\n        CASE WHEN json_valid(NEW.raw_data) THEN legacy_candidate_id IN (\n          json_extract(NEW.raw_data,'$.own_transfer.from.externalId'), json_extract(NEW.raw_data,'$.own_transfer.to.externalId')\n        ) ELSE 0 END))\n      BEGIN SELECT RAISE(ABORT, 'Unresolved TBC legacy identity is protected'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "bank_tbc_protect_delete",
+      "tbl_name": "bank_transactions",
+      "sql": "CREATE TRIGGER bank_tbc_protect_delete BEFORE DELETE ON bank_transactions\n      WHEN OLD.id IN (SELECT id FROM bank_tbc_protected_transactions)\n      BEGIN SELECT RAISE(ABORT, 'Unresolved TBC legacy identity is protected'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "bank_tbc_protect_proposal_update",
+      "tbl_name": "bank_proposal_items",
+      "sql": "CREATE TRIGGER bank_tbc_protect_proposal_update BEFORE UPDATE ON bank_proposal_items\n      WHEN OLD.id IN (SELECT id FROM bank_tbc_protected_proposals)\n      BEGIN SELECT RAISE(ABORT, 'Unresolved TBC proposal is protected'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "bank_tbc_protect_proposal_delete",
+      "tbl_name": "bank_proposal_items",
+      "sql": "CREATE TRIGGER bank_tbc_protect_proposal_delete BEFORE DELETE ON bank_proposal_items\n      WHEN OLD.id IN (SELECT id FROM bank_tbc_protected_proposals)\n      BEGIN SELECT RAISE(ABORT, 'Unresolved TBC proposal is protected'); END"
     }
   ],
   "migrations": [
@@ -752,6 +830,7 @@
     "058_ai_usage_native_cache",
     "059_bank_sync_leases",
     "060_bank_spending_proposals",
-    "061_bank_card_delivery"
+    "061_bank_card_delivery",
+    "062_bank_tbc_incomplete_results"
   ]
 }

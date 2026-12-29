@@ -5,6 +5,7 @@ import { resolvePeriodDates } from '../../utils/period';
 import type {
   BankTransaction,
   BankTransactionFilters,
+  CardSettlementBatch,
   CreateBankTransactionData,
   OwnAccountTransfer,
 } from '../types';
@@ -45,20 +46,67 @@ function hasContraryTransferEvidence(transfer: OwnAccountTransfer): boolean {
 
 function applyTransferEvidence(
   previous: OwnAccountTransfer,
-  evidence: Pick<OwnAccountTransfer, 'kind' | 'purchaseMovementId' | 'classificationReason'>,
+  evidence: Pick<
+    OwnAccountTransfer,
+    'kind' | 'purchaseMovementId' | 'purchaseBatch' | 'classificationReason'
+  >,
 ): OwnAccountTransfer {
   const facts = { ...previous };
   delete facts.kind;
   delete facts.purchaseMovementId;
+  delete facts.purchaseBatch;
   delete facts.classificationReason;
   return {
     ...facts,
     ...(evidence.kind ? { kind: evidence.kind } : {}),
     ...(evidence.purchaseMovementId ? { purchaseMovementId: evidence.purchaseMovementId } : {}),
+    ...(evidence.purchaseBatch ? { purchaseBatch: evidence.purchaseBatch } : {}),
     ...(evidence.classificationReason
       ? { classificationReason: evidence.classificationReason }
       : {}),
   };
+}
+
+function includesMembers<T>(members: T[], subset: T[]): boolean {
+  const known = new Set(members);
+  return subset.every((member) => known.has(member));
+}
+
+function includesBatch(batch: CardSettlementBatch, subset: CardSettlementBatch): boolean {
+  return (
+    includesMembers(batch.purchaseMovementIds, subset.purchaseMovementIds) &&
+    includesMembers(batch.conversionTransactionIds, subset.conversionTransactionIds)
+  );
+}
+
+function conflictingAssociation(previous: OwnAccountTransfer): OwnAccountTransfer {
+  return applyTransferEvidence(previous, {
+    kind: 'currency_exchange',
+    classificationReason: 'ambiguous',
+  });
+}
+
+function refreshBatchEvidence(
+  previous: OwnAccountTransfer,
+  previousBatch: CardSettlementBatch,
+  incoming: OwnAccountTransfer,
+): OwnAccountTransfer {
+  if (incoming.purchaseBatch) {
+    // Both membership sets matter: another FX can compete for unchanged purchases.
+    if (includesBatch(incoming.purchaseBatch, previousBatch)) {
+      return applyTransferEvidence(previous, incoming);
+    }
+    if (includesBatch(previousBatch, incoming.purchaseBatch)) return previous;
+    return conflictingAssociation(previous);
+  }
+  if (
+    incoming.purchaseMovementId &&
+    !previousBatch.purchaseMovementIds.includes(incoming.purchaseMovementId)
+  ) {
+    return conflictingAssociation(previous);
+  }
+  // A singleton or missing evidence cannot resolve a wider pending cohort.
+  return previous;
 }
 
 /** A narrower later history must not erase previously observed contrary evidence. */
@@ -67,23 +115,34 @@ function refreshTransferEvidence(
   incoming: OwnAccountTransfer,
 ): OwnAccountTransfer {
   if (
+    !previous.purchaseBatch &&
+    !incoming.purchaseBatch &&
     previous.kind === incoming.kind &&
     previous.purchaseMovementId === incoming.purchaseMovementId &&
     previous.classificationReason === incoming.classificationReason
   )
     return previous;
   if (hasContraryTransferEvidence(previous)) return previous;
+  if (hasContraryTransferEvidence(incoming)) return applyTransferEvidence(previous, incoming);
+
+  if (previous.purchaseBatch) {
+    return refreshBatchEvidence(previous, previous.purchaseBatch, incoming);
+  }
+
+  if (previous.purchaseMovementId && incoming.purchaseBatch) {
+    return incoming.purchaseBatch.purchaseMovementIds.includes(previous.purchaseMovementId)
+      ? applyTransferEvidence(previous, incoming)
+      : conflictingAssociation(previous);
+  }
+
   if (previous.kind === 'card_conversion') {
     if (
       incoming.kind === 'card_conversion' &&
       incoming.purchaseMovementId !== previous.purchaseMovementId
     ) {
-      return applyTransferEvidence(previous, {
-        kind: 'currency_exchange',
-        classificationReason: 'ambiguous',
-      });
+      return conflictingAssociation(previous);
     }
-    if (!hasContraryTransferEvidence(incoming)) return previous;
+    return previous;
   }
   if (previous.kind === 'currency_exchange' && incoming.kind === 'transfer') return previous;
   return applyTransferEvidence(previous, incoming);
@@ -473,6 +532,7 @@ export class BankTransactionsRepository {
           SELECT bt.* FROM bank_transactions bt
           JOIN bank_connections bc ON bt.connection_id = bc.id
           WHERE bt.id = ? AND bc.group_id = ?
+            AND bt.id NOT IN (SELECT id FROM bank_tbc_protected_transactions)
         `)
         .get(id, groupId) ?? null
     );
@@ -483,6 +543,7 @@ export class BankTransactionsRepository {
       .query<BankTransaction, [number]>(`
         SELECT * FROM bank_transactions
         WHERE connection_id = ? AND status = 'pending'
+          AND id NOT IN (SELECT id FROM bank_tbc_protected_transactions)
         ORDER BY date DESC, created_at DESC
       `)
       .all(connectionId);
@@ -580,6 +641,7 @@ export class BankTransactionsRepository {
       .query<BankTransaction, [number]>(`
         SELECT * FROM bank_transactions
         WHERE connection_id = ? AND ${pendingOwnTransferNotice}
+          AND id NOT IN (SELECT id FROM bank_tbc_protected_transactions)
         ORDER BY date, time, id
       `)
       .all(connectionId);
@@ -608,6 +670,7 @@ export class BankTransactionsRepository {
         UPDATE bank_transactions SET card_delivery_state = 'sending'
         WHERE id = ? AND connection_id = ? AND evidence_revision = ?
           AND status = 'pending' AND sign_type = 'debit' AND card_delivery_state = 'pending'
+          AND id NOT IN (SELECT id FROM bank_tbc_protected_transactions)
           AND telegram_message_id IS NULL AND matched_expense_id IS NULL AND matched_receipt_id IS NULL
           AND edit_in_progress = 0 AND awaiting_comment = 0
           AND CASE WHEN json_valid(raw_data)
@@ -709,6 +772,7 @@ export class BankTransactionsRepository {
           AND bt.matched_expense_id IS NULL
           AND bt.matched_receipt_id IS NULL
           AND bt.status IN ('pending', 'confirmed')
+          AND bt.id NOT IN (SELECT id FROM bank_tbc_protected_transactions)
         ORDER BY bt.date DESC
       `)
       .all(groupId, startDate, endDate);

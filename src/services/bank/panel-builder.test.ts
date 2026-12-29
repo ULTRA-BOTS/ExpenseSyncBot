@@ -594,3 +594,14 @@ describe('buildCombinedBankKeyboard', () => {
     }
   });
 });
+
+test('shows incomplete history without a false success marker or complete aggregate', () => {
+  const conn = { ...baseConn, last_sync_at: new Date().toISOString(), sync_incomplete: 1 };
+  const text = buildBankStatusText(conn);
+  expect(text).toContain('Синхронизация неполная');
+  expect(text).toContain('Остальные операции обновлены');
+  expect(text).toContain('Итоги могут быть неполными');
+  expect(text).not.toContain('✅');
+  expect(buildCombinedBankStatusText([conn], 123)).toContain('история неполная');
+  expect(buildCombinedBankStatusText([conn], 123)).not.toContain('Итого:');
+});

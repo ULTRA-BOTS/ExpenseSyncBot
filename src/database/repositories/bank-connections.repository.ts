@@ -67,6 +67,10 @@ export class BankConnectionsRepository {
     const fields: string[] = [];
     const values: (string | number | null)[] = [];
 
+    if (data.sync_incomplete !== undefined) {
+      fields.push('sync_incomplete = ?');
+      values.push(data.sync_incomplete);
+    }
     if (data.status !== undefined) {
       fields.push('status = ?');
       values.push(data.status);

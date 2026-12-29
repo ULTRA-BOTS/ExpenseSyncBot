@@ -7,6 +7,7 @@ import { bankCardDeliveryMigration } from './bank-card-delivery';
 import { bankIntegrationMigrations } from './bank-integration';
 import { bankProposalMigration } from './bank-proposals';
 import { bankSyncLeaseMigration } from './bank-sync-leases';
+import { bankTbcIncompleteMigration } from './bank-tbc-incomplete';
 import { budgetPromptMigrations } from './budget-prompts';
 import { coreTableMigrations } from './core-tables';
 import { groupMemberAndReceiptMigrations } from './group-members-and-receipts';
@@ -28,4 +29,5 @@ export const migrations: Migration[] = [
   bankSyncLeaseMigration,
   bankProposalMigration,
   bankCardDeliveryMigration,
+  bankTbcIncompleteMigration,
 ];

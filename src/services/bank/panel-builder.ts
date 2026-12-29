@@ -34,7 +34,13 @@ function renderBankSection(conn: BankConnection, cardsEnabled: boolean): string 
     ? `${timeSince(conn.last_sync_at)} назад`
     : 'ожидает первой синхронизации';
 
-  const statusEmoji = !conn.last_sync_at ? '⌛' : conn.status === 'active' ? '✅' : '⚠️';
+  const statusEmoji = conn.sync_incomplete
+    ? '⚠️'
+    : !conn.last_sync_at
+      ? '⌛'
+      : conn.status === 'active'
+        ? '✅'
+        : '⚠️';
 
   const balanceLine =
     accounts.length > 0
@@ -68,7 +74,10 @@ function renderBankSection(conn: BankConnection, cardsEnabled: boolean): string 
       ? `\n⚠️ Ошибка синхронизации: ${neutralizeHtml(conn.last_error)}`
       : '';
 
-  return `🏦 ${neutralizeHtml(conn.display_name)} · ${syncLine} · ${statusEmoji}\nБаланс:${balanceLine}${txLines}${errorLine}`;
+  const incompleteLine = conn.sync_incomplete
+    ? '\n⚠️ Синхронизация неполная: часть операций требует проверки. Остальные операции обновлены. Итоги могут быть неполными.'
+    : '';
+  return `🏦 ${neutralizeHtml(conn.display_name)} · ${syncLine} · ${statusEmoji}\nБаланс:${balanceLine}${txLines}${errorLine}${incompleteLine}`;
 }
 
 /**
@@ -131,7 +140,7 @@ export function buildCombinedBankStatusText(
   const first = connections[0];
   const cardsEnabled = first ? cardsEnabledForConnection(first) : true;
   const sections = connections.map((conn) => renderBankSection(conn, cardsEnabled)).join('\n\n');
-  return `${sections}\n\nИтого: ~${totalEur.toFixed(0)} EUR${bankCardsOffHint(cardsEnabled)}`;
+  return `${sections}\n\n${connections.some((connection) => connection.sync_incomplete) ? 'По доступным балансам (история неполная)' : 'Итого'}: ~${totalEur.toFixed(0)} EUR${bankCardsOffHint(cardsEnabled)}`;
 }
 
 /**

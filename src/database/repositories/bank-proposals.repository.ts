@@ -192,7 +192,7 @@ export class BankProposalsRepository {
   find(id: number, groupId: number): BankProposalItem | null {
     const row = this.db
       .query<ItemRow, [number, number]>(
-        'SELECT * FROM bank_proposal_items WHERE id = ? AND group_id = ?',
+        'SELECT * FROM bank_proposal_items WHERE id = ? AND group_id = ? AND id NOT IN (SELECT id FROM bank_tbc_protected_proposals)',
       )
       .get(id, groupId);
     return row ? parseItem(row) : null;
@@ -201,7 +201,7 @@ export class BankProposalsRepository {
   list(batchId: number, groupId: number): BankProposalItem[] {
     return this.db
       .query<ItemRow, [number, number]>(
-        'SELECT * FROM bank_proposal_items WHERE batch_id = ? AND group_id = ? ORDER BY id',
+        'SELECT * FROM bank_proposal_items WHERE batch_id = ? AND group_id = ? AND id NOT IN (SELECT id FROM bank_tbc_protected_proposals) ORDER BY id',
       )
       .all(batchId, groupId)
       .map(parseItem);
@@ -215,7 +215,8 @@ export class BankProposalsRepository {
       SELECT bt.*, COALESCE(ba.is_excluded, 0) AS is_excluded
       FROM bank_transactions bt JOIN bank_connections bc ON bc.id = bt.connection_id
       LEFT JOIN bank_accounts ba ON ba.connection_id = bt.connection_id AND ba.account_id = bt.account_id
-      WHERE bc.group_id = ? AND bt.id IN (SELECT value FROM json_each(?)) ORDER BY bt.id
+      WHERE bc.group_id = ? AND bt.id IN (SELECT value FROM json_each(?))
+        AND bt.id NOT IN (SELECT id FROM bank_tbc_protected_transactions) ORDER BY bt.id
     `)
       .all(groupId, JSON.stringify(unique));
   }

@@ -81,7 +81,10 @@ function readBankProposalInput(group: Group, month: string, now = new Date()): B
     'SELECT timezone FROM bank_proposal_settings WHERE group_id = ?',
     group.id,
   );
-  const transactions = database.bankTransactions.findByGroupId(group.id, {});
+  const protectedIds = database.bankTbcIncomplete.protectedTransactionIds(group.id);
+  const transactions = database.bankTransactions
+    .findByGroupId(group.id, {})
+    .filter((row) => !protectedIds.has(row.id));
   const rates = database.queryAll<BankFxObservation>(
     'SELECT rate_date AS date, currency, usd_per_unit AS usdPerUnit, source FROM bank_fx_rates',
   );
@@ -114,7 +117,24 @@ export function readBankProposalAnalysis(
   month: string,
   now = new Date(),
 ): BankProposalAnalysis {
-  return analyzeBankProposals(readBankProposalInput(group, month, now));
+  const analysis = analyzeBankProposals(readBankProposalInput(group, month, now));
+  const affectedAccounts = database.bankTbcIncomplete.affectedAccounts(
+    group.id,
+    `${month}-01T00:00:00.000Z`,
+    `${month}-31T23:59:59.999Z`,
+  );
+  if (affectedAccounts.size === 0) return analysis;
+  const complete = (candidate: BankProposalAnalysis['monthly'][number]) =>
+    !(
+      candidate.accountScopes ?? [
+        { connectionId: candidate.connectionId, accountId: candidate.accountId },
+      ]
+    ).some((scope) => affectedAccounts.has(`${scope.connectionId}:${scope.accountId}`));
+  return {
+    subscriptions: analysis.subscriptions.filter(complete),
+    monthly: analysis.monthly.filter(complete),
+    diagnostics: [...analysis.diagnostics, { code: 'incomplete_bank_history', transactionIds: [] }],
+  };
 }
 
 /** Recheck a recorded charge's relationship without changing its own legitimate expense link. */

@@ -5,8 +5,14 @@ import { createLogger } from '../src/utils/logger.ts';
 const logger = createLogger('zen-runtime');
 
 export interface ZenMoneyShim {
-  /** Private TBC adapter extension; ordinary ZenMoney clients do not receive this metadata. */
-  features: { tbcOperationMetadata: true };
+  /** The bot consumes movement DTOs and private TBC settlement metadata. */
+  features: {
+    transactionDtoV2: true;
+    tbcOperationMetadata: true;
+    tbcSettlementBatchMetadata: true;
+    esbTbcIncompleteResult?: 1;
+  };
+  esbTbcIncompleteContext?: { version: 1; openLegacyIds: string[] };
   getData(key: string): unknown;
   /** Stage data to be persisted. In our shim, writes immediately (same as saveData). */
   setData(key: string, value: unknown): void;
@@ -87,7 +93,11 @@ export function createZenMoneyShim(
     : (write: () => void) => write();
 
   return {
-    features: { tbcOperationMetadata: true },
+    features: {
+      transactionDtoV2: true,
+      tbcOperationMetadata: true,
+      tbcSettlementBatchMetadata: true,
+    },
     getData(key: string): unknown {
       const row = getState.get(connectionId, key);
       if (!row) return undefined;

@@ -28,6 +28,11 @@ import { processBankProposals } from './proposal-service';
 import type { BankPlugin, ScrapeResult, ZenAccount, ZenTransaction } from './registry';
 import { BANK_REGISTRY } from './registry';
 import { createZenMoneyShim } from './runtime';
+import {
+  type ValidatedTbcResult,
+  validateNormalizedTbcIds,
+  validateTbcResult,
+} from './tbc-incomplete-result';
 import { editMessageText, sendMessage, withChatContext } from './telegram-sender';
 import { buildOldTxSummaryText } from './transaction-summary';
 import type {
@@ -296,6 +301,17 @@ async function processConnectionSync(
         .filter((account) => !knownAccounts.has(account.id))
         .map((account) => account.id),
     );
+    const openIds =
+      conn.bank_name === 'tbc-ge' ? database.bankTbcIncomplete.openLegacyIds(connectionId) : [];
+    const validated = validateTbcResult(
+      scraped.esbTbcResult,
+      scraped.esbTbcNegotiated === true,
+      openIds,
+      scraped,
+    );
+    if (validated) {
+      return await persistPrivateTbcResult(ctx, scraped, historicalAccounts, validated);
+    }
     upsertAccounts(connectionId, scraped.accounts);
     const activity = normalizeScrapedActivity(connectionId, scraped, conn.bank_name);
     await syncOwnTransfers(ctx, activity.transfers);
@@ -331,6 +347,44 @@ async function processConnectionSync(
   }
 }
 
+/** The private result is one synchronous SQLite commit. Delivery is strictly after commit. */
+async function persistPrivateTbcResult(
+  ctx: SyncContext,
+  scraped: ScrapeResult,
+  historicalAccounts: Set<string>,
+  validated: ValidatedTbcResult,
+): Promise<BankConnection | null> {
+  const activity = normalizeScrapedActivity(ctx.connectionId, scraped, ctx.conn.bank_name);
+  validateNormalizedTbcIds(validated, activity);
+  let canNotify: (transfer: OwnAccountTransfer) => boolean = () => false;
+  database.transaction(() => {
+    if (!ctx.keepLease()) throw new Error(SYNC_LEASE_LOST_MESSAGE);
+    const now = ctx.toDate.toISOString();
+    database.bankTbcIncomplete.protect(ctx.connectionId, validated.result, now);
+    upsertAccounts(ctx.connectionId, scraped.accounts);
+    canNotify = storeOwnTransfers(ctx, activity.transfers);
+    storeExpenseTransactions(ctx, activity.transactions, historicalAccounts);
+    database.bankTbcIncomplete.persistEvidence(ctx.connectionId, validated.result, now);
+    database.bankConnections.update(ctx.connectionId, {
+      consecutive_failures: 0,
+      last_error: null,
+      sync_incomplete: validated.result.status === 'incomplete' ? 1 : 0,
+      ...(validated.result.status === 'complete' ? { last_sync_at: now } : {}),
+    });
+  });
+  // A delivery failure does not turn the already committed incomplete result into a scrape failure.
+  try {
+    if (ctx.keepLease()) {
+      await sendOwnTransferNotices(ctx, canNotify);
+      await notifyExpenseTransactions(ctx);
+      await processBankProposals(ctx.group.id);
+    }
+  } catch (error) {
+    logger.warn({ error, connectionId: ctx.connectionId }, 'Post-commit bank delivery failed');
+  }
+  return database.bankConnections.findById(ctx.connectionId);
+}
+
 /**
  * Loads credentials, the cron-initialization gate and the owning group.
  * Returns null (after logging) when the cycle must not proceed.
@@ -361,9 +415,12 @@ function loadSyncContext(
   // Floor to start of yesterday so timezone-bucketed APIs (e.g. TBC-GE Georgia midnight
   // = UTC 20:00 prev day) don't get filtered out by a precise intra-day timestamp.
   // Computed here, before the shim-mutex wait, so the window does not drift with queue time.
-  const fromDate = conn.last_sync_at
+  let fromDate = conn.last_sync_at
     ? startOfDay(subDays(new Date(conn.last_sync_at), 1))
     : startOfDay(subDays(new Date(), 30));
+  const incompleteFrom =
+    conn.bank_name === 'tbc-ge' ? database.bankTbcIncomplete.earliestDate(connectionId) : null;
+  if (incompleteFrom && new Date(incompleteFrom) < fromDate) fromDate = new Date(incompleteFrom);
   const toDate = new Date();
 
   return { connectionId, conn, group, plugin, preferences, allowOtp, fromDate, toDate, keepLease };
@@ -404,6 +461,25 @@ async function scrapeBank(ctx: SyncContext): Promise<ScrapeResult> {
   }
 }
 
+function negotiatePrivateTbcResult(
+  ctx: SyncContext,
+  shim: ZenMoneyShim,
+  version: unknown,
+): boolean {
+  const { conn, connectionId } = ctx;
+  const openIds =
+    conn.bank_name === 'tbc-ge' ? database.bankTbcIncomplete.openLegacyIds(connectionId) : [];
+  const negotiated = conn.bank_name === 'tbc-ge' && version === 1;
+  if ((version !== undefined && !negotiated) || (!negotiated && openIds.length > 0)) {
+    throw new Error('Unsupported private TBC incomplete-result capability');
+  }
+  if (negotiated) {
+    shim.features.esbTbcIncompleteResult = 1;
+    shim.esbTbcIncompleteContext = { version: 1, openLegacyIds: openIds };
+  }
+  return negotiated;
+}
+
 /** Installs the ZenMoney shim globals, runs the plugin's scrape() and merges every result channel. */
 async function runPluginScrape(
   ctx: SyncContext,
@@ -432,7 +508,9 @@ async function runPluginScrape(
     }
   };
 
-  const { scrape } = await plugin.plugin();
+  const module = await plugin.plugin();
+  const negotiated = negotiatePrivateTbcResult(ctx, shim, module.esbTbcIncompleteResultVersion);
+  const { scrape } = module;
   logger.info(
     {
       connectionId,
@@ -464,7 +542,19 @@ async function runPluginScrape(
     accounts.push(...(setResultData.accounts ?? []));
     transactions.push(...(setResultData.transactions ?? []));
   }
-  return { accounts, transactions };
+  if (
+    rawResult?.esbTbcResult !== undefined &&
+    setResultData?.esbTbcResult !== undefined &&
+    JSON.stringify(rawResult.esbTbcResult) !== JSON.stringify(setResultData.esbTbcResult)
+  ) {
+    throw new Error('Conflicting private TBC result channels');
+  }
+  return {
+    accounts,
+    transactions,
+    esbTbcResult: rawResult?.esbTbcResult ?? setResultData?.esbTbcResult,
+    esbTbcNegotiated: negotiated,
+  };
 }
 
 /**
@@ -569,13 +659,36 @@ interface ScrapedBankActivity {
   transfers: OwnAccountTransfer[];
 }
 
+function normalizationAccounts(
+  connectionId: number,
+  scrapedAccounts: ZenAccount[],
+): Map<string, BankAccount> {
+  const accounts = database.bankAccounts.findByConnectionId(connectionId);
+  const accountsById = new Map(accounts.map((account) => [account.account_id, account]));
+  for (const account of scrapedAccounts) {
+    const currency = account.instrument ?? account.currency;
+    if (currency)
+      accountsById.set(account.id, {
+        id: 0,
+        connection_id: connectionId,
+        account_id: account.id,
+        title: account.title,
+        balance: account.balance ?? 0,
+        currency,
+        type: account.type ?? null,
+        is_excluded: 0,
+        updated_at: '',
+      });
+  }
+  return accountsById;
+}
+
 function normalizeScrapedActivity(
   connectionId: number,
   scraped: ScrapeResult,
   bankName: string,
 ): ScrapedBankActivity {
-  const accounts = database.bankAccounts.findByConnectionId(connectionId);
-  const accountsById = new Map(accounts.map((account) => [account.account_id, account]));
+  const accountsById = normalizationAccounts(connectionId, scraped.accounts);
   const accountCurrencyMap = new Map<string, string>();
   for (const account of scraped.accounts) {
     const currency = account.instrument ?? account.currency;
@@ -626,12 +739,19 @@ function isAccountToAccountMovement(
 function getOwnTransferClassification(
   raw: AccountToAccountMovement,
   bankName: string,
-): Pick<OwnAccountTransfer, 'kind' | 'purchaseMovementId' | 'classificationReason'> {
+): Pick<
+  OwnAccountTransfer,
+  'kind' | 'purchaseMovementId' | 'purchaseBatch' | 'classificationReason'
+> {
   const operation = bankName === 'tbc-ge' ? raw.tbcOperation : undefined;
   const purchaseMovementId =
-    operation?.kind === 'card_conversion' ? operation.purchaseMovementId : undefined;
+    operation?.kind === 'card_conversion' && 'purchaseMovementId' in operation
+      ? operation.purchaseMovementId
+      : undefined;
+  const purchaseBatch =
+    operation && 'purchaseBatch' in operation ? operation.purchaseBatch : undefined;
   const kind = operation
-    ? purchaseMovementId
+    ? operation.kind === 'card_conversion' && (purchaseMovementId || purchaseBatch)
       ? 'card_conversion'
       : 'currency_exchange'
     : 'transfer';
@@ -639,6 +759,7 @@ function getOwnTransferClassification(
   return {
     kind,
     ...(purchaseMovementId ? { purchaseMovementId } : {}),
+    ...(purchaseBatch ? { purchaseBatch } : {}),
     ...(operation?.kind === 'currency_exchange' ? { classificationReason: operation.reason } : {}),
   };
 }
@@ -697,6 +818,14 @@ function upsertAccounts(connectionId: number, accounts: ZenAccount[]): void {
 
 /** Store transfers separately from the expense confirmation pipeline. */
 async function syncOwnTransfers(ctx: SyncContext, transfers: OwnAccountTransfer[]): Promise<void> {
+  const canNotify = storeOwnTransfers(ctx, transfers);
+  await sendOwnTransferNotices(ctx, canNotify);
+}
+
+function storeOwnTransfers(
+  ctx: SyncContext,
+  transfers: OwnAccountTransfer[],
+): (transfer: OwnAccountTransfer) => boolean {
   const { connectionId, conn } = ctx;
   // TBC groups transfer history by midnight in Tbilisi, often the prior UTC date.
   const isTbc = conn.bank_name === 'tbc-ge';
@@ -736,7 +865,7 @@ async function syncOwnTransfers(ctx: SyncContext, transfers: OwnAccountTransfer[
     );
   }
 
-  await sendOwnTransferNotices(ctx, canNotify);
+  return canNotify;
 }
 
 async function sendOwnTransferNotices(
@@ -791,36 +920,43 @@ async function syncExpenseTransactionsIfEnabled(
   transactions: ZenTransaction[],
   historicalAccounts: Set<string>,
 ): Promise<void> {
-  const { connectionId, group, conn } = ctx;
-  // Load approved merchant rules once for this cycle
-  const approvedRules = database.merchantRules.findApproved();
-  const today = format(new Date(), 'yyyy-MM-dd');
+  storeExpenseTransactions(ctx, transactions, historicalAccounts);
+  await notifyExpenseTransactions(ctx);
+}
 
-  // Phase 1: insert all transactions into DB
+function storeExpenseTransactions(
+  ctx: SyncContext,
+  transactions: ZenTransaction[],
+  historicalAccounts: Set<string>,
+): void {
+  const approvedRules = database.merchantRules.findApproved();
   for (const tx of transactions) {
     insertBankTransaction(
-      connectionId,
+      ctx.connectionId,
       tx,
       approvedRules,
-      conn.last_sync_at === null || (tx.account !== undefined && historicalAccounts.has(tx.account))
+      ctx.conn.last_sync_at === null ||
+        (tx.account !== undefined && historicalAccounts.has(tx.account))
         ? 'historical'
         : 'live',
     );
   }
+}
 
+async function notifyExpenseTransactions(ctx: SyncContext): Promise<void> {
+  const { connectionId, group, conn } = ctx;
   if (!group.bank_cards_enabled) {
     logger.info(
-      { connectionId, groupId: group.id, transactions: transactions.length },
+      { connectionId, groupId: group.id },
       'Bank cards disabled for group — automatic cards skipped',
     );
     return;
   }
-
-  // Phase 2+3: AI prefill, per-tx confirmation cards, and old-tx summary
   const unsent = getUnsentPendingTxs(connectionId).filter(
     (tx) => (tx.card_delivery_state ?? 'pending') === 'pending',
   );
-  if (unsent.length > 0) await pushAutomaticCards(unsent, conn, group, today, ctx.keepLease);
+  if (unsent.length > 0)
+    await pushAutomaticCards(unsent, conn, group, format(new Date(), 'yyyy-MM-dd'), ctx.keepLease);
 }
 
 /** Stores one scraped transaction; returns the new row only when it is a freshly inserted pending debit. */

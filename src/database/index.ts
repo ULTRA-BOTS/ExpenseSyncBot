@@ -7,6 +7,7 @@ import { BankAccountsRepository } from './repositories/bank-accounts.repository'
 import { BankConnectionsRepository } from './repositories/bank-connections.repository';
 import { BankCredentialsRepository } from './repositories/bank-credentials.repository';
 import { BankProposalsRepository } from './repositories/bank-proposals.repository';
+import { BankTbcIncompleteRepository } from './repositories/bank-tbc-incomplete.repository';
 import { BankTransactionsRepository } from './repositories/bank-transactions.repository';
 import { type BudgetReadRepository, BudgetRepository } from './repositories/budget.repository';
 import { BudgetPromptRepository } from './repositories/budget-prompt.repository';
@@ -56,6 +57,7 @@ export class DatabaseService {
   public bankCredentials: BankCredentialsRepository;
   public bankAccounts: BankAccountsRepository;
   public bankTransactions: BankTransactionsRepository;
+  public bankTbcIncomplete: BankTbcIncompleteRepository;
   public merchantRules: MerchantRulesRepository;
   public agentTrajectories: AgentTrajectoryRepository;
   public aiUsageEvents: AiUsageEventsRepository;
@@ -87,6 +89,7 @@ export class DatabaseService {
     this.bankCredentials = new BankCredentialsRepository(this.db);
     this.bankAccounts = new BankAccountsRepository(this.db);
     this.bankTransactions = new BankTransactionsRepository(this.db);
+    this.bankTbcIncomplete = new BankTbcIncompleteRepository(this.db);
     this.agentTrajectories = new AgentTrajectoryRepository(this.db);
     this.aiUsageEvents = new AiUsageEventsRepository(this.db);
     this.merchantRules = new MerchantRulesRepository(this.db);

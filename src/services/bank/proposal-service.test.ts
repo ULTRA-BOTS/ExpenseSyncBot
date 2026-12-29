@@ -46,10 +46,12 @@ const { DatabaseService } = await import('../../database');
 const raw = createTestDb();
 const database = new DatabaseService(raw);
 mock.module('../../database', () => ({ database }));
-const { processBankProposals } = await import('./proposal-service');
+const { processBankProposals, readBankProposalAnalysis } = await import('./proposal-service');
 
 beforeEach(() => {
-  raw.exec('DELETE FROM groups');
+  raw.exec(
+    'DELETE FROM bank_tbc_incomplete_coverage; DELETE FROM bank_tbc_unresolved_observations; DELETE FROM bank_tbc_incomplete_identities; DELETE FROM groups',
+  );
   raw.exec(`INSERT INTO groups(id,telegram_group_id,active_topic_id) VALUES(1,-1001,7),(2,-1002,8);
     INSERT INTO categories(id,group_id,name) VALUES(1,1,'Tools');
     INSERT INTO bank_connections(id,group_id,bank_name,display_name,status,panel_message_thread_id)
@@ -314,4 +316,23 @@ test('an uncertain first send is not retried and does not block a later candidat
   expect(log.error).toHaveBeenCalledTimes(1);
   await processBankProposals(1, new Date('2026-12-04T10:15:00Z'));
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('marks affected coverage incomplete while retaining unrelated account proposals', () => {
+  raw.exec(`INSERT INTO bank_tbc_incomplete_identities VALUES(1,'late-settlement','2026-12-04T10:11:00.000Z');
+    INSERT INTO bank_tbc_incomplete_coverage VALUES(1,'late-settlement','card','2026-11-25T00:00:00.000Z','2026-11-25T00:00:00.000Z');
+    UPDATE bank_connections SET sync_incomplete=1 WHERE id=1;`);
+  const unaffected = { ...candidate(), key: 'safe-other-account', accountId: 'other-card' };
+  proposals = [candidate(), unaffected];
+  months = [
+    { ...candidate(), kind: 'monthly', key: 'month-affected' },
+    { ...unaffected, kind: 'monthly', key: 'month-safe' },
+  ];
+  const group = database.groups.findById(1);
+  if (!group) throw new Error('Missing group fixture');
+  const analysis = readBankProposalAnalysis(group, '2026-11');
+  expect(analysis.subscriptions.map((item) => item.key)).toEqual([unaffected.key]);
+  expect(analysis.monthly.map((item) => item.key)).toEqual(['month-safe']);
+  expect(analysis.diagnostics.some((item) => item.code === 'incomplete_bank_history')).toBe(true);
+  expect(send).not.toHaveBeenCalled();
 });

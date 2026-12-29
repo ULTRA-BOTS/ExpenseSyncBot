@@ -36,6 +36,8 @@ export interface ZenTransaction {
 }
 
 export type ScrapeResult = {
+  esbTbcResult?: unknown;
+  esbTbcNegotiated?: boolean;
   accounts: ZenAccount[];
   transactions: (ZenTransaction | ZenPluginsTransaction)[];
 };
@@ -54,7 +56,7 @@ export type CredentialField = {
 
 export interface BankPlugin {
   name: string;
-  plugin: () => Promise<{ scrape: ScrapeFunction }>;
+  plugin: () => Promise<{ scrape: ScrapeFunction; esbTbcIncompleteResultVersion?: unknown }>;
   /** Fields the wizard will prompt the user to fill in. */
   fields: CredentialField[];
   /** Auto-filled credential values (date, checkbox, ListPreference defaults). */
@@ -65,8 +67,13 @@ export interface BankPlugin {
 // TypeScript does not traverse into the submodule (which has incompatible tsconfig settings).
 const pluginPath = (rel: string): string => new URL(rel, import.meta.url).pathname;
 
-function loadPlugin(rel: string): Promise<{ scrape: ScrapeFunction }> {
-  return import(/* @vite-ignore */ pluginPath(rel)) as Promise<{ scrape: ScrapeFunction }>;
+function loadPlugin(
+  rel: string,
+): Promise<{ scrape: ScrapeFunction; esbTbcIncompleteResultVersion?: unknown }> {
+  return import(/* @vite-ignore */ pluginPath(rel)) as Promise<{
+    scrape: ScrapeFunction;
+    esbTbcIncompleteResultVersion?: unknown;
+  }>;
 }
 
 // ─── Auto-discovery ───────────────────────────────────────────────────────────
