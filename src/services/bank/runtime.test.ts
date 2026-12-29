@@ -21,9 +21,13 @@ beforeEach(() => {
 });
 
 describe('ZenMoney runtime shim', () => {
-  test('explicitly opts into private TBC metadata without advertising unrelated capabilities', () => {
+  test('advertises movement DTO support required by private TBC metadata', () => {
     const shim = createZenMoneyShim(connectionId, db, {});
-    expect(shim.features).toEqual({ tbcOperationMetadata: true });
+    expect(shim.features).toEqual({
+      transactionDtoV2: true,
+      tbcOperationMetadata: true,
+      tbcSettlementBatchMetadata: true,
+    });
   });
 
   test('saveData then getData round-trips values', () => {

@@ -4,6 +4,7 @@ import { resolvePeriodDates } from '../../utils/period';
 import type {
   BankTransaction,
   BankTransactionFilters,
+  CardSettlementBatch,
   CreateBankTransactionData,
   OwnAccountTransfer,
 } from '../types';
@@ -44,20 +45,67 @@ function hasContraryTransferEvidence(transfer: OwnAccountTransfer): boolean {
 
 function applyTransferEvidence(
   previous: OwnAccountTransfer,
-  evidence: Pick<OwnAccountTransfer, 'kind' | 'purchaseMovementId' | 'classificationReason'>,
+  evidence: Pick<
+    OwnAccountTransfer,
+    'kind' | 'purchaseMovementId' | 'purchaseBatch' | 'classificationReason'
+  >,
 ): OwnAccountTransfer {
   const facts = { ...previous };
   delete facts.kind;
   delete facts.purchaseMovementId;
+  delete facts.purchaseBatch;
   delete facts.classificationReason;
   return {
     ...facts,
     ...(evidence.kind ? { kind: evidence.kind } : {}),
     ...(evidence.purchaseMovementId ? { purchaseMovementId: evidence.purchaseMovementId } : {}),
+    ...(evidence.purchaseBatch ? { purchaseBatch: evidence.purchaseBatch } : {}),
     ...(evidence.classificationReason
       ? { classificationReason: evidence.classificationReason }
       : {}),
   };
+}
+
+function includesMembers<T>(members: T[], subset: T[]): boolean {
+  const known = new Set(members);
+  return subset.every((member) => known.has(member));
+}
+
+function includesBatch(batch: CardSettlementBatch, subset: CardSettlementBatch): boolean {
+  return (
+    includesMembers(batch.purchaseMovementIds, subset.purchaseMovementIds) &&
+    includesMembers(batch.conversionTransactionIds, subset.conversionTransactionIds)
+  );
+}
+
+function conflictingAssociation(previous: OwnAccountTransfer): OwnAccountTransfer {
+  return applyTransferEvidence(previous, {
+    kind: 'currency_exchange',
+    classificationReason: 'ambiguous',
+  });
+}
+
+function refreshBatchEvidence(
+  previous: OwnAccountTransfer,
+  previousBatch: CardSettlementBatch,
+  incoming: OwnAccountTransfer,
+): OwnAccountTransfer {
+  if (incoming.purchaseBatch) {
+    // Both membership sets matter: another FX can compete for unchanged purchases.
+    if (includesBatch(incoming.purchaseBatch, previousBatch)) {
+      return applyTransferEvidence(previous, incoming);
+    }
+    if (includesBatch(previousBatch, incoming.purchaseBatch)) return previous;
+    return conflictingAssociation(previous);
+  }
+  if (
+    incoming.purchaseMovementId &&
+    !previousBatch.purchaseMovementIds.includes(incoming.purchaseMovementId)
+  ) {
+    return conflictingAssociation(previous);
+  }
+  // A singleton or missing evidence cannot resolve a wider pending cohort.
+  return previous;
 }
 
 /** A narrower later history must not erase previously observed contrary evidence. */
@@ -66,17 +114,26 @@ function refreshTransferEvidence(
   incoming: OwnAccountTransfer,
 ): OwnAccountTransfer {
   if (hasContraryTransferEvidence(previous)) return previous;
+  if (hasContraryTransferEvidence(incoming)) return applyTransferEvidence(previous, incoming);
+
+  if (previous.purchaseBatch) {
+    return refreshBatchEvidence(previous, previous.purchaseBatch, incoming);
+  }
+
+  if (previous.purchaseMovementId && incoming.purchaseBatch) {
+    return incoming.purchaseBatch.purchaseMovementIds.includes(previous.purchaseMovementId)
+      ? applyTransferEvidence(previous, incoming)
+      : conflictingAssociation(previous);
+  }
+
   if (previous.kind === 'card_conversion') {
     if (
       incoming.kind === 'card_conversion' &&
       incoming.purchaseMovementId !== previous.purchaseMovementId
     ) {
-      return applyTransferEvidence(previous, {
-        kind: 'currency_exchange',
-        classificationReason: 'ambiguous',
-      });
+      return conflictingAssociation(previous);
     }
-    if (!hasContraryTransferEvidence(incoming)) return previous;
+    return previous;
   }
   if (previous.kind === 'currency_exchange' && incoming.kind === 'transfer') return previous;
   return applyTransferEvidence(previous, incoming);

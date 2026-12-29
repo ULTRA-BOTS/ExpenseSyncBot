@@ -1365,6 +1365,68 @@ describe('runSyncCycle — own-account transfers', () => {
     expect(logMock.error).not.toHaveBeenCalled();
   });
 
+  it.each([
+    0, 1,
+  ])('keeps all repeated settlement legs and purchases with expense cards enabled=%p', async (cardsEnabled) => {
+    const conn = seedConnection({ bank_name: 'tbc-ge' }, { bank_cards_enabled: cardsEnabled });
+    const date = new Date();
+    const purchaseBatch = {
+      purchaseMovementIds: ['purchase-0', 'purchase-1', 'purchase-2', 'purchase-3', 'purchase-4'],
+      conversionTransactionIds: [1000, 1001, 1002, 1003, 1004],
+    };
+    const transfers = Array.from({ length: 6 }, (_, index) => {
+      const transfer = ownTransfer(date);
+      transfer.movements[0].id = `out-${index}`;
+      transfer.movements[1].id = `in-${index}`;
+      if (index === 5) {
+        transfer.movements[0].sum = -90;
+        transfer.movements[1].sum = 99;
+      }
+      return {
+        ...transfer,
+        tbcOperation:
+          index === 5
+            ? { kind: 'card_conversion' as const, purchaseMovementId: 'purchase-5' }
+            : { kind: 'card_conversion' as const, purchaseBatch },
+      };
+    });
+    const purchases = Array.from({ length: 6 }, (_, index) => ({
+      id: `purchase-${index}`,
+      date: date.toISOString(),
+      sum: index === 5 ? -99 : -109,
+      currency: 'USD',
+      account: 'destination',
+      merchant: 'Test merchant',
+    }));
+    scrapeImpl.fn = async () => ({ accounts, transactions: [...transfers, ...purchases] });
+
+    await triggerManualSync(conn.id);
+    await triggerManualSync(conn.id);
+
+    const storedTransfers = store.transactions.filter((row) => row.external_id.startsWith('out-'));
+    expect(storedTransfers).toHaveLength(6);
+    expect(storedTransfers.every((row) => row.telegram_message_id === null)).toBe(true);
+    for (const row of storedTransfers) {
+      expect(JSON.parse(row.raw_data)).toMatchObject({
+        own_transfer: { kind: 'card_conversion' },
+        notify: false,
+      });
+    }
+    expect(JSON.parse(storedTransfers[0]?.raw_data ?? '{}').own_transfer.purchaseBatch).toEqual(
+      purchaseBatch,
+    );
+    expect(
+      store.transactions.filter((row) => row.external_id.startsWith('purchase-')),
+    ).toHaveLength(cardsEnabled ? 6 : 0);
+    expect(
+      sendMessageMock.mock.calls.filter(
+        ([text]) => text.startsWith('💱 Обмен валют') || text.startsWith('🔁 Перевод'),
+      ),
+    ).toHaveLength(0);
+    expect(logMock.warn).not.toHaveBeenCalled();
+    expect(logMock.error).not.toHaveBeenCalled();
+  });
+
   it('announces an unclassified currency exchange without claiming it was automatic', async () => {
     const conn = seedConnection({ bank_name: 'tbc-ge' }, { bank_cards_enabled: 0 });
     const transfer = {

@@ -610,12 +610,19 @@ function isAccountToAccountMovement(
 function getOwnTransferClassification(
   raw: AccountToAccountMovement,
   bankName: string,
-): Pick<OwnAccountTransfer, 'kind' | 'purchaseMovementId' | 'classificationReason'> {
+): Pick<
+  OwnAccountTransfer,
+  'kind' | 'purchaseMovementId' | 'purchaseBatch' | 'classificationReason'
+> {
   const operation = bankName === 'tbc-ge' ? raw.tbcOperation : undefined;
   const purchaseMovementId =
-    operation?.kind === 'card_conversion' ? operation.purchaseMovementId : undefined;
+    operation?.kind === 'card_conversion' && 'purchaseMovementId' in operation
+      ? operation.purchaseMovementId
+      : undefined;
+  const purchaseBatch =
+    operation && 'purchaseBatch' in operation ? operation.purchaseBatch : undefined;
   const kind = operation
-    ? purchaseMovementId
+    ? operation.kind === 'card_conversion' && (purchaseMovementId || purchaseBatch)
       ? 'card_conversion'
       : 'currency_exchange'
     : 'transfer';
@@ -623,6 +630,7 @@ function getOwnTransferClassification(
   return {
     kind,
     ...(purchaseMovementId ? { purchaseMovementId } : {}),
+    ...(purchaseBatch ? { purchaseBatch } : {}),
     ...(operation?.kind === 'currency_exchange' ? { classificationReason: operation.reason } : {}),
   };
 }

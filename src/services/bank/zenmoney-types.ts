@@ -1,5 +1,6 @@
 // ZenMoney type definitions — local copy of types from ZenPlugins submodule.
 // The submodule is not available in CI, so we maintain these locally.
+import type { CardSettlementBatch } from '../../database/types';
 
 export enum AccountType {
   cash = 'cash',
@@ -61,6 +62,12 @@ export interface Transaction {
   // Private TBC adapter evidence; other banks do not populate this field.
   tbcOperation?:
     | { kind: 'card_conversion'; purchaseMovementId: string }
+    | { kind: 'card_conversion'; purchaseBatch: CardSettlementBatch }
+    | {
+        kind: 'currency_exchange';
+        reason: 'association_pending';
+        purchaseBatch: CardSettlementBatch;
+      }
     | { kind: 'currency_exchange'; reason: 'external_reference' | 'ambiguous' | 'unmatched' };
   hold: boolean | null;
   date: Date;

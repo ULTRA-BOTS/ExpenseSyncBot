@@ -295,6 +295,293 @@ describe('storeOwnTransfer', () => {
     };
   }
 
+  function batchNoticeData(
+    purchaseMovementIds: string[],
+    conversionTransactionIds: number[],
+    pending = false,
+  ) {
+    const data = noticeData(pending ? 'currency_exchange' : 'card_conversion', pending);
+    const payload = JSON.parse(data.raw_data);
+    delete payload.own_transfer.purchaseMovementId;
+    payload.own_transfer.purchaseBatch = { purchaseMovementIds, conversionTransactionIds };
+    if (pending) payload.own_transfer.classificationReason = 'association_pending';
+    payload.notice_eligible = true;
+    data.raw_data = JSON.stringify(payload);
+    return data;
+  }
+
+  test('stores batch evidence when resolving a previously unclassified transfer', () => {
+    repo.storeOwnTransfer(noticeData(), credit);
+    const original = repo.findByGroupId(groupId, {})[0];
+    if (!original) throw new Error('Expected the original transfer');
+    const batch = batchNoticeData(['purchase', 'purchase-2'], [101, 102]);
+
+    repo.storeOwnTransfer(batch, credit);
+    repo.storeOwnTransfer(batch, credit);
+
+    const row = repo.findById(original.id, groupId);
+    expect(row).toMatchObject({
+      id: original.id,
+      amount: original.amount,
+      account_id: original.account_id,
+      date: original.date,
+      telegram_message_id: null,
+    });
+    expect(JSON.parse(row?.raw_data ?? '{}')).toMatchObject({
+      own_transfer: {
+        kind: 'card_conversion',
+        purchaseBatch: {
+          purchaseMovementIds: ['purchase', 'purchase-2'],
+          conversionTransactionIds: [101, 102],
+        },
+      },
+      notify: false,
+      notice_eligible: true,
+    });
+    expect(repo.findUnsentOwnTransfers(connectionId)).toEqual([]);
+    expect(repo.findByGroupId(groupId, {})).toHaveLength(1);
+  });
+
+  test.each([
+    false,
+    true,
+  ])('resolves a pending cohort with a complete superset, delivered=%s', (delivered) => {
+    repo.storeOwnTransfer(batchNoticeData(['purchase', 'purchase-2'], [101], true), credit);
+    const original = repo.findUnsentOwnTransfers(connectionId)[0];
+    if (!original) throw new Error('Expected the pending batch');
+    if (delivered) repo.setOwnTransferMessageId(original.id, 77);
+
+    repo.storeOwnTransfer(batchNoticeData(['purchase', 'purchase-2'], [101, 102]), credit);
+
+    const row = repo.findById(original.id, groupId);
+    expect(row?.telegram_message_id).toBe(delivered ? 77 : null);
+    const payload = JSON.parse(row?.raw_data ?? '{}');
+    expect(payload.own_transfer).toMatchObject({
+      kind: 'card_conversion',
+      purchaseBatch: {
+        purchaseMovementIds: ['purchase', 'purchase-2'],
+        conversionTransactionIds: [101, 102],
+      },
+    });
+    expect(payload.own_transfer.classificationReason).toBeUndefined();
+    expect(payload.own_transfer.purchaseMovementId).toBeUndefined();
+    expect(payload.notify).toBe(false);
+    expect(repo.findUnsentOwnTransfers(connectionId)).toEqual([]);
+  });
+
+  test('retains a wider positive cohort across contained single and batch snapshots', () => {
+    const complete = batchNoticeData(['purchase', 'purchase-2', 'purchase-3'], [101, 102, 103]);
+    repo.storeOwnTransfer(complete, credit);
+    const original = repo.findByGroupId(groupId, {})[0];
+
+    repo.storeOwnTransfer(noticeData('card_conversion', false), credit);
+    repo.storeOwnTransfer(batchNoticeData(['purchase', 'purchase-2'], [101, 102]), credit);
+    repo.storeOwnTransfer(batchNoticeData(['purchase'], [101, 102], true), credit);
+    repo.storeOwnTransfer(noticeData('currency_exchange'), credit);
+
+    expect(repo.findByGroupId(groupId, {})).toEqual([original]);
+    expect(repo.findUnsentOwnTransfers(connectionId)).toEqual([]);
+  });
+
+  test('preserves a complete batch when a later incomplete scrape is unmatched', () => {
+    const complete = batchNoticeData(['purchase', 'purchase-2'], [101, 102]);
+    repo.storeOwnTransfer(complete, credit);
+    const original = repo.findByGroupId(groupId, {})[0];
+    const partial = noticeData('currency_exchange');
+    const payload = JSON.parse(partial.raw_data);
+    payload.own_transfer.classificationReason = 'unmatched';
+    partial.raw_data = JSON.stringify(payload);
+
+    repo.storeOwnTransfer(partial, credit);
+
+    expect(repo.findByGroupId(groupId, {})).toEqual([original]);
+    expect(repo.findUnsentOwnTransfers(connectionId)).toEqual([]);
+  });
+
+  test('retains pending competitor evidence across narrower positives and resolves only a full superset', () => {
+    repo.storeOwnTransfer(
+      batchNoticeData(['purchase', 'purchase-2'], [101, 102, 103], true),
+      credit,
+    );
+    const original = repo.findByGroupId(groupId, {})[0];
+
+    repo.storeOwnTransfer(batchNoticeData(['purchase', 'purchase-2'], [101, 102]), credit);
+    repo.storeOwnTransfer(noticeData('card_conversion', false), credit);
+    repo.storeOwnTransfer(noticeData('currency_exchange'), credit);
+
+    expect(repo.findByGroupId(groupId, {})).toEqual([original]);
+    expect(repo.findUnsentOwnTransfers(connectionId)).toHaveLength(1);
+
+    repo.storeOwnTransfer(
+      batchNoticeData(['purchase', 'purchase-2', 'purchase-3'], [101, 102, 103]),
+      credit,
+    );
+    const payload = JSON.parse(repo.findByGroupId(groupId, {})[0]?.raw_data ?? '{}');
+    expect(payload.own_transfer.kind).toBe('card_conversion');
+    expect(payload.own_transfer.purchaseBatch.purchaseMovementIds).toHaveLength(3);
+    expect(payload.own_transfer.classificationReason).toBeUndefined();
+    expect(repo.findUnsentOwnTransfers(connectionId)).toEqual([]);
+  });
+
+  test.each([
+    false,
+    true,
+  ])('revokes a batch when another FX competes for the same purchases, delivered=%s', (delivered) => {
+    repo.storeOwnTransfer(batchNoticeData(['purchase', 'purchase-2'], [101, 102]), credit);
+    const original = repo.findByGroupId(groupId, {})[0];
+    if (!original) throw new Error('Expected the inferred batch');
+    if (delivered) repo.setOwnTransferMessageId(original.id, 77);
+
+    repo.storeOwnTransfer(
+      batchNoticeData(['purchase', 'purchase-2'], [101, 102, 103], true),
+      credit,
+    );
+
+    const row = repo.findById(original.id, groupId);
+    expect(row?.telegram_message_id).toBe(delivered ? 77 : null);
+    expect(JSON.parse(row?.raw_data ?? '{}')).toMatchObject({
+      own_transfer: {
+        kind: 'currency_exchange',
+        classificationReason: 'association_pending',
+        purchaseBatch: {
+          purchaseMovementIds: ['purchase', 'purchase-2'],
+          conversionTransactionIds: [101, 102, 103],
+        },
+      },
+      notice_eligible: true,
+      notify: true,
+    });
+    expect(repo.findUnsentOwnTransfers(connectionId)).toHaveLength(delivered ? 0 : 1);
+  });
+
+  test('preserves historical eligibility when new batch competitors revoke suppression', () => {
+    const historical = batchNoticeData(['purchase', 'purchase-2'], [101, 102]);
+    const payload = JSON.parse(historical.raw_data);
+    payload.notice_eligible = false;
+    historical.raw_data = JSON.stringify(payload);
+    repo.storeOwnTransfer(historical, credit);
+
+    repo.storeOwnTransfer(
+      batchNoticeData(['purchase', 'purchase-2'], [101, 102, 103], true),
+      credit,
+    );
+
+    const saved = JSON.parse(repo.findByGroupId(groupId, {})[0]?.raw_data ?? '{}');
+    expect(saved.own_transfer.classificationReason).toBe('association_pending');
+    expect(saved.notice_eligible).toBe(false);
+    expect(saved.notify).toBe(false);
+    expect(repo.findUnsentOwnTransfers(connectionId)).toEqual([]);
+  });
+
+  test.each([
+    false,
+    true,
+  ])('expands a known single association into a cohort, pending=%s', (pending) => {
+    const single = noticeData('card_conversion', false);
+    single.raw_data = JSON.stringify({ ...JSON.parse(single.raw_data), notice_eligible: true });
+    repo.storeOwnTransfer(single, credit);
+
+    repo.storeOwnTransfer(
+      batchNoticeData(['purchase', 'purchase-2'], pending ? [101, 102, 103] : [101, 102], pending),
+      credit,
+    );
+
+    const payload = JSON.parse(repo.findByGroupId(groupId, {})[0]?.raw_data ?? '{}');
+    expect(payload.own_transfer.kind).toBe(pending ? 'currency_exchange' : 'card_conversion');
+    expect(payload.own_transfer.purchaseMovementId).toBeUndefined();
+    expect(payload.own_transfer.purchaseBatch.purchaseMovementIds).toEqual([
+      'purchase',
+      'purchase-2',
+    ]);
+    expect(payload.notify).toBe(pending);
+  });
+
+  test.each([
+    { purchases: ['purchase', 'other'], conversions: [101, 102] },
+    { purchases: ['purchase', 'purchase-2'], conversions: [101, 103] },
+    { purchases: ['purchase'], conversions: [101, 102, 103] },
+  ])('retains incompatible cohort membership as contrary evidence: %j', ({
+    purchases,
+    conversions,
+  }) => {
+    const original = batchNoticeData(['purchase', 'purchase-2'], [101, 102]);
+    repo.storeOwnTransfer(original, credit);
+
+    repo.storeOwnTransfer(batchNoticeData(purchases, conversions, true), credit);
+    repo.storeOwnTransfer(original, credit);
+
+    const payload = JSON.parse(repo.findByGroupId(groupId, {})[0]?.raw_data ?? '{}');
+    expect(payload.own_transfer.kind).toBe('currency_exchange');
+    expect(payload.own_transfer.classificationReason).toBe('ambiguous');
+    expect(payload.own_transfer.purchaseBatch).toBeUndefined();
+    expect(payload.own_transfer.purchaseMovementId).toBeUndefined();
+    expect(payload.notify).toBe(true);
+  });
+
+  test.each([
+    false,
+    true,
+  ])('rejects an incompatible single and batch association, batch first=%s', (batchFirst) => {
+    const single = noticeData('card_conversion', false);
+    single.raw_data = JSON.stringify({ ...JSON.parse(single.raw_data), notice_eligible: true });
+    const batch = batchNoticeData(['other-purchase', 'purchase-2'], [101, 102]);
+    repo.storeOwnTransfer(batchFirst ? batch : single, credit);
+    repo.storeOwnTransfer(batchFirst ? single : batch, credit);
+
+    const payload = JSON.parse(repo.findByGroupId(groupId, {})[0]?.raw_data ?? '{}');
+    expect(payload.own_transfer.kind).toBe('currency_exchange');
+    expect(payload.own_transfer.classificationReason).toBe('ambiguous');
+    expect(payload.own_transfer.purchaseBatch).toBeUndefined();
+    expect(payload.own_transfer.purchaseMovementId).toBeUndefined();
+    expect(payload.notify).toBe(true);
+  });
+
+  test('records external-reference evidence without retaining stale batch inference', () => {
+    repo.storeOwnTransfer(batchNoticeData(['purchase', 'purchase-2'], [101, 102]), credit);
+    const reference = noticeData('currency_exchange');
+    const payload = JSON.parse(reference.raw_data);
+    payload.own_transfer.classificationReason = 'external_reference';
+    reference.raw_data = JSON.stringify(payload);
+
+    repo.storeOwnTransfer(reference, credit);
+
+    const saved = JSON.parse(repo.findByGroupId(groupId, {})[0]?.raw_data ?? '{}');
+    expect(saved.own_transfer.classificationReason).toBe('external_reference');
+    expect(saved.own_transfer.purchaseBatch).toBeUndefined();
+    expect(saved.own_transfer.purchaseMovementId).toBeUndefined();
+    expect(saved.notify).toBe(true);
+  });
+
+  test('does not downgrade a cohort when only member ordering changes', () => {
+    repo.storeOwnTransfer(batchNoticeData(['purchase', 'purchase-2'], [101, 102]), credit);
+    repo.storeOwnTransfer(batchNoticeData(['purchase-2', 'purchase'], [102, 101]), credit);
+    const payload = JSON.parse(repo.findByGroupId(groupId, {})[0]?.raw_data ?? '{}');
+    expect(payload.own_transfer.kind).toBe('card_conversion');
+    expect(new Set(payload.own_transfer.purchaseBatch.purchaseMovementIds)).toEqual(
+      new Set(['purchase', 'purchase-2']),
+    );
+    expect(new Set(payload.own_transfer.purchaseBatch.conversionTransactionIds)).toEqual(
+      new Set([101, 102]),
+    );
+    expect(payload.notify).toBe(false);
+  });
+
+  test.each([
+    'external_reference',
+    'ambiguous',
+  ])('does not erase legacy %s evidence with a later balanced cohort', (reason) => {
+    const original = noticeData('currency_exchange');
+    const payload = JSON.parse(original.raw_data);
+    payload.own_transfer.classificationReason = reason;
+    original.raw_data = JSON.stringify(payload);
+    repo.storeOwnTransfer(original, credit);
+    const before = repo.findByGroupId(groupId, {})[0];
+
+    repo.storeOwnTransfer(batchNoticeData(['purchase', 'purchase-2'], [101, 102]), credit);
+
+    expect(repo.findByGroupId(groupId, {})).toEqual([before]);
+  });
+
   test('refreshes an old queued notice with inferred conversion evidence before retrying', () => {
     const old = repo.insertIgnore({ ...noticeData(), status: 'skipped' });
     if (!old) throw new Error('Expected the old transfer');

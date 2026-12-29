@@ -1,0 +1,9 @@
+# Task-only native CI routing. All inherited global and staged-file lint gates remain.
+pre-commit:
+  commands:
+    typecheck:
+      run: /home/ultra/.local/state/esb-tbc-ci-352-20261206/native-ci-gate staged
+pre-push:
+  commands:
+    tests:
+      run: /home/ultra/.local/state/esb-tbc-ci-352-20261206/native-ci-gate push
