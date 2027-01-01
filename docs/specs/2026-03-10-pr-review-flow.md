@@ -152,7 +152,7 @@ fi
 ### Notes
 
 - Only one stage bot at a time — latest PR wins
-- `.env.stage` on server (`104.248.84.190`, user `www-data`): `BOT_TOKEN=TEST_BOT_TOKEN`, `DATABASE_PATH=./data/expenses-stage.db`, `OAUTH_SERVER_PORT=3312`
+- On the configured staging host, set the staging bot token, database path and OAuth port in `.env.stage`.
 - Pipeline-created worktrees are reused; manual PRs get a fresh worktree
 - Pipeline handles its own worktree cleanup on Merge/Cancel; GH Action is a safety net
 
