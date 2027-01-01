@@ -300,7 +300,7 @@ Receipt and QR links are fetched over plain HTTP ([receipt-fetcher.ts](src/servi
 
 #### 10. Mini App
 
-Telegram Mini App for expense input with receipt scanning. Located in `miniapp/` — separate Vite + React app.
+Telegram Mini App for expense input with receipt scanning. Located in `miniapp/` — separate React app, built with `bun build` (`miniapp/build.ts`).
 
 - Configured via BotFather `MenuButton`
 - Served via Caddy reverse proxy

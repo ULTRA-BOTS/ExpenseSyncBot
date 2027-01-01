@@ -93,7 +93,7 @@ http://finbot-app.mextner.com {
 		}
 	}
 
-	# Mini App frontend (Vite build) — SPA with client-side routing
+	# Mini App frontend (built by miniapp/build.ts) — SPA with client-side routing
 	handle {
 		root * /var/www/ExpenseSyncBot/miniapp/dist
 		try_files {path} /index.html
