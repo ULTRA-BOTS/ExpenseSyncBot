@@ -1,7 +1,16 @@
 // syncExpenses and /sync against a real in-memory SQLite DB: rows that violate a foreign key
 // are skipped, logged and reported instead of aborting the whole sheet → DB sync.
 
-import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  test,
+} from 'bun:test';
 import type { AgentContext } from '../../services/ai/types';
 import type { SheetRow } from '../../services/google/sheets';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
@@ -42,6 +51,10 @@ const { ensureFreshExpenses, handleSyncCommand, importExpensesFromSheet, syncExp
 const { executeTool } = await import('../../services/ai/tool-executor');
 
 afterAll(() => db.close());
+
+// The fixtures below are dated 2026, so the clock stays in that year.
+beforeAll(() => setSystemTime(new Date('2026-12-15T12:00:00Z')));
+afterAll(() => setSystemTime());
 
 let nextTelegramGroupId = -1000;
 function connectedGroup(): number {

@@ -8,7 +8,10 @@ interface GroupRow extends Omit<Group, 'enabled_currencies'> {
   enabled_currencies: string;
 }
 
-/** SELECT clause that includes spreadsheet_id via LEFT JOIN on current year */
+/**
+ * SELECT clause that includes spreadsheet_id via LEFT JOIN on current year. The first parameter is
+ * the year from the JS clock, the same clock that `update` writes with: SQLite's `now` is UTC.
+ */
 const GROUP_JOIN_SELECT = `
   SELECT
     g.id, g.telegram_group_id, g.title, g.invite_link, g.google_refresh_token,
@@ -18,7 +21,7 @@ const GROUP_JOIN_SELECT = `
     gs.spreadsheet_id
   FROM groups g
   LEFT JOIN group_spreadsheets gs
-    ON gs.group_id = g.id AND gs.year = CAST(strftime('%Y', 'now') AS INTEGER)
+    ON gs.group_id = g.id AND gs.year = ?
 `;
 
 function parseRow(row: GroupRow): Group {
@@ -34,18 +37,23 @@ export class GroupRepository {
 
   findByTelegramGroupId(telegramGroupId: number): Group | null {
     const result = this.db
-      .query<GroupRow, [number]>(`${GROUP_JOIN_SELECT} WHERE g.telegram_group_id = ?`)
-      .get(telegramGroupId);
+      .query<GroupRow, [number, number]>(`${GROUP_JOIN_SELECT} WHERE g.telegram_group_id = ?`)
+      .get(new Date().getFullYear(), telegramGroupId);
     return result ? parseRow(result) : null;
   }
 
   findById(id: number): Group | null {
-    const result = this.db.query<GroupRow, [number]>(`${GROUP_JOIN_SELECT} WHERE g.id = ?`).get(id);
+    const result = this.db
+      .query<GroupRow, [number, number]>(`${GROUP_JOIN_SELECT} WHERE g.id = ?`)
+      .get(new Date().getFullYear(), id);
     return result ? parseRow(result) : null;
   }
 
   findAll(): Group[] {
-    return this.db.query<GroupRow, []>(GROUP_JOIN_SELECT).all().map(parseRow);
+    return this.db
+      .query<GroupRow, [number]>(GROUP_JOIN_SELECT)
+      .all(new Date().getFullYear())
+      .map(parseRow);
   }
 
   create(data: CreateGroupData): Group {

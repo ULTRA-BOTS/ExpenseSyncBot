@@ -1,5 +1,5 @@
 // Offline regressions for durable bank append recovery and preservation of bank-linked expenses.
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, mock, setSystemTime, test } from 'bun:test';
 import type { GoogleConnectedGroup } from '../../bot/guards';
 import type { Ctx } from '../../bot/types';
 import type { BankProposalItem } from '../../database/bank-proposals.types';
@@ -82,6 +82,10 @@ const { handlePushCommand } = await import('../../bot/commands/push');
 const { recreateSpreadsheet } = await import('../google/spreadsheet-repair');
 
 afterAll(() => db.close());
+
+// The fixtures below are dated 2026, so the clock stays in that year.
+beforeAll(() => setSystemTime(new Date('2026-12-15T12:00:00Z')));
+afterAll(() => setSystemTime());
 beforeEach(() => {
   clearTestDb(db);
   rowsBySheet = new Map();

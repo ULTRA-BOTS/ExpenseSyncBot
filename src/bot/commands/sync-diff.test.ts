@@ -2,7 +2,16 @@
 // in-memory SQLite DB. Pins matching rules (exact / partial / delete), the EUR tolerance,
 // year scoping, category creation, list caps and the notice buttons.
 
-import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  test,
+} from 'bun:test';
 import type { SheetRow } from '../../services/google/sheets';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
 import { createMockLogger } from '../../test-utils/mocks/logger';
@@ -40,6 +49,10 @@ mock.module('../../database', () => ({ database: service, _budgetWriter: () => s
 const { ensureFreshExpenses, handleSyncCommand, syncExpenses } = await import('./sync');
 
 afterAll(() => db.close());
+
+// The fixtures below are dated 2026, so the clock stays in that year.
+beforeAll(() => setSystemTime(new Date('2026-12-15T12:00:00Z')));
+afterAll(() => setSystemTime());
 
 let nextTelegramGroupId = -5000;
 function connectedGroup(): { groupId: number; userId: number } {
