@@ -2,4 +2,4 @@
 import index from './index.html';
 
 const server = Bun.serve({ hostname: 'localhost', port: 5173, development: true, routes: { '/*': index } });
-console.log(server.url.href);
+process.stdout.write(`${server.url.href}\n`);
