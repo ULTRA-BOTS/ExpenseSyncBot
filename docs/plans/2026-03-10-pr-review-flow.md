@@ -501,7 +501,8 @@ jobs:
       - name: Deploy or stop stage bot
         uses: appleboy/ssh-action@v1
         with:
-          host: 104.248.84.190
+          host: ${{ secrets.STAGE_DEPLOY_HOST }}
+          fingerprint: ${{ secrets.STAGE_DEPLOY_HOST_FINGERPRINT }}
           username: www-data
           key: ${{ secrets.DIGITAL_OCEAN_SSH_KEY }}
           script_stop: true

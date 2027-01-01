@@ -300,7 +300,8 @@ jobs:
       - name: Deploy via git pull
         uses: appleboy/ssh-action@v1
         with:
-          host: 104.248.84.190
+          host: ${{ secrets.DEPLOY_HOST }}
+          fingerprint: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}
           username: www-data
           key: ${{ secrets.DIGITAL_OCEAN_SSH_KEY }}
           script: |
@@ -341,7 +342,7 @@ These steps must be done manually on the server BEFORE the first git-based deplo
 #### 10a: Set up SSH key for GitHub access
 
 ```bash
-ssh www-data@104.248.84.190
+ssh -o StrictHostKeyChecking=yes "www-data@${DEPLOY_HOST:?Set the deployment host first}"
 
 # Generate SSH key
 ssh-keygen -t ed25519 -C "expensesyncbot-server" -f ~/.ssh/id_ed25519 -N ""
