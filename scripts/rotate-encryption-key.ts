@@ -4,6 +4,7 @@ import { Database } from 'bun:sqlite';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { decryptToken, encryptToken } from '../src/services/google/token-encryption';
+import { printLine } from './lib/print-line';
 
 const usage = `Usage: bun --no-env-file scripts/rotate-encryption-key.ts
   --db PATH --expect-google COUNT --expect-bank COUNT [--dry-run]
@@ -144,14 +145,14 @@ function main() {
     allowPositionals: false,
   });
   if (values.help) {
-    console.log(usage);
+    printLine(usage);
     return;
   }
   if (!values.db || values.db === ':memory:') throw new RotationError(2, 'Specify an existing SQLite database with --db.');
   const oldKey = getKey(values['old-key-file'], process.env['OLD_ENCRYPTION_KEY']);
   const newKey = getKey(values['new-key-file'], process.env['NEW_ENCRYPTION_KEY']);
   if (oldKey === newKey) throw new RotationError(2, 'The two keys must differ.');
-  console.log(JSON.stringify(rotate({
+  printLine(JSON.stringify(rotate({
     path: values.db,
     dryRun: values['dry-run'] ?? false,
     google: expectedCount(values['expect-google']),
