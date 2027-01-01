@@ -6,6 +6,7 @@ import type { BankProposalItem } from '../../database/bank-proposals.types';
 import type { Expense } from '../../database/types';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
 import { createMockLogger } from '../../test-utils/mocks/logger';
+import { useSpreadsheetFixtureClock } from '../../test-utils/spreadsheet-fixture-clock';
 import type { ExpenseRowData, GoogleConn, SheetRow } from '../google/sheets';
 
 const logger = createMockLogger();
@@ -82,6 +83,7 @@ const { handlePushCommand } = await import('../../bot/commands/push');
 const { recreateSpreadsheet } = await import('../google/spreadsheet-repair');
 
 afterAll(() => db.close());
+useSpreadsheetFixtureClock();
 beforeEach(() => {
   clearTestDb(db);
   rowsBySheet = new Map();

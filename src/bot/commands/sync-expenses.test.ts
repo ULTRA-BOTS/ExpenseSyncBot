@@ -6,6 +6,7 @@ import type { AgentContext } from '../../services/ai/types';
 import type { SheetRow } from '../../services/google/sheets';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
 import { createMockLogger } from '../../test-utils/mocks/logger';
+import { useSpreadsheetFixtureClock } from '../../test-utils/spreadsheet-fixture-clock';
 import type { GoogleConnectedGroup } from '../guards';
 import type { Ctx } from '../types';
 
@@ -69,6 +70,7 @@ function sheetRow(comment: string, date = '2026-05-10'): SheetRow {
   return { date, amounts: { EUR: 10 }, eurAmount: 10, rate: null, category: 'Еда', comment };
 }
 
+useSpreadsheetFixtureClock();
 beforeEach(() => {
   clearTestDb(db);
   sheetRows = [];

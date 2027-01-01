@@ -13,6 +13,7 @@ import { GroupSpreadsheetRepository } from '../../database/repositories/group-sp
 import { UserRepository } from '../../database/repositories/user.repository';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
 import { createMockLogger } from '../../test-utils/mocks/logger';
+import { useSpreadsheetFixtureClock } from '../../test-utils/spreadsheet-fixture-clock';
 
 const repairLogger = createMockLogger();
 mock.module('../../utils/logger.ts', () => ({
@@ -119,6 +120,7 @@ afterAll(() => {
   db.close();
 });
 
+useSpreadsheetFixtureClock();
 beforeEach(() => {
   clearTestDb(db);
   repairLogger.warn.mockClear();

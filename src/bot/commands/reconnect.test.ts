@@ -24,6 +24,7 @@ import type { Group } from '../../database/types';
 import { MONTH_ABBREVS, type MonthAbbr } from '../../services/google/month-abbr';
 import type { AuditEntry, RecreateResult } from '../../services/google/spreadsheet-repair';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
+import { useSpreadsheetFixtureClock } from '../../test-utils/spreadsheet-fixture-clock';
 import type { Ctx } from '../types';
 
 const sendMessageMock = mock(
@@ -194,6 +195,7 @@ afterAll(() => {
   db.close();
 });
 
+useSpreadsheetFixtureClock();
 beforeEach(() => {
   clearTestDb(db);
 });
