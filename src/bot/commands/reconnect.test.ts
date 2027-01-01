@@ -337,20 +337,22 @@ describe('/reconnect preconditions', () => {
   });
 
   test('year-specific spreadsheets are preserved after token update', () => {
+    // groups.update registers the sheet under the current year
+    const currentYear = new Date().getFullYear();
     const group = groups.create({ telegram_group_id: -1001234 });
     groups.update(-1001234, {
-      spreadsheet_id: 'sheet-2026',
+      spreadsheet_id: 'sheet-current',
       google_refresh_token: 'old-token',
     });
-    spreadsheets.setYear(group.id, 2026, 'sheet-2026');
+    spreadsheets.setYear(group.id, currentYear, 'sheet-current');
 
     groups.update(-1001234, { google_refresh_token: 'new-token' });
 
     const sheets = spreadsheets.listAll(group.id);
     expect(sheets).toHaveLength(1);
     const [first] = sheets;
-    expect(first?.spreadsheetId).toBe('sheet-2026');
-    expect(first?.year).toBe(2026);
+    expect(first?.spreadsheetId).toBe('sheet-current');
+    expect(first?.year).toBe(currentYear);
   });
 });
 
@@ -361,11 +363,12 @@ describe('/reconnect year spreadsheet resolution', () => {
       spreadsheet_id: 'sheet-old',
       google_refresh_token: 'token',
     });
-    // Only 2025 registered, 2027 is absent
-    spreadsheets.setYear(group.id, 2025, 'sheet-old');
+    // The current and previous years are registered, the next one is absent
+    const currentYear = new Date().getFullYear();
+    spreadsheets.setYear(group.id, currentYear - 1, 'sheet-old');
 
-    expect(spreadsheets.getByYear(group.id, 2025)).toBe('sheet-old');
-    expect(spreadsheets.getByYear(group.id, 2027)).toBeNull();
+    expect(spreadsheets.getByYear(group.id, currentYear - 1)).toBe('sheet-old');
+    expect(spreadsheets.getByYear(group.id, currentYear + 1)).toBeNull();
   });
 
   test('registers new year spreadsheet correctly', () => {
