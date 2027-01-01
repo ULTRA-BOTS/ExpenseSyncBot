@@ -480,10 +480,24 @@ plan; the historical Odroid procedure is no longer a supported rollback path.
 
 ---
 
+## Rotating the database encryption key
+
+The bot encrypts Google refresh tokens and bank credentials with `ENCRYPTION_KEY`. Before replacing it, take consistent SQLite backups of each database using that key and rehearse on the copies. Count the non-null `groups.google_refresh_token` values and the rows in `bank_credentials` separately.
+
+```sh
+bun --no-env-file scripts/rotate-encryption-key.ts --db PATH \
+  --expect-google GOOGLE_COUNT --expect-bank BANK_COUNT \
+  --old-key-file OLD_KEY_FILE --new-key-file NEW_KEY_FILE --dry-run
+```
+
+Use regular key files with mode `0600`, or omit either file flag and supply the corresponding `OLD_ENCRYPTION_KEY` or `NEW_ENCRYPTION_KEY` environment variable. Both keys must be 64 hexadecimal characters and must differ. Dry-run reports the number that would change and checks that the ciphertexts can be read, without changing the database.
+
+For the real run, stop every process using the affected databases, back up each database and its environment configuration, and rerun without `--dry-run`. The command refuses unexpected counts and unreadable entries and applies changes in a single transaction per database. A database that still holds legacy plaintext tokens must have those connections re-authorized under the old key before rotation. Repeating the rotation with the same keys leaves already-rotated entries untouched. Update the effective `ENCRYPTION_KEY` for each affected process before restarting. In particular, stage can inherit the key from production unless it has an override; include any database sharing the key. If verification fails after restarting, stop writers again and rotate in reverse before restoring the old key so that you preserve newer database writes. Historical backups still require the key they were written with.
+
 ## Security Notes
 
 1. **Never commit `.env`** — it's in `.gitignore`
-2. **Keep `ENCRYPTION_KEY` secret** — encrypts Google tokens
+2. **Keep `ENCRYPTION_KEY` secret** — encrypts Google tokens and bank credentials
 3. **Self-hosted runner = code execution on the home server** — keep the fork-PR and bot-PR guards in `stage-bot.yml` and fork-PR workflow approval for all outside contributors
 4. **Database backups should be encrypted** if stored externally
 5. The origin Caddy is plain HTTP and reachable from the LAN and tailnet only (no router port forwards; cloudflared dials out)
