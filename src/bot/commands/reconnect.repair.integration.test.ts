@@ -4,7 +4,17 @@
 // selective recreate, DB pointer updates, year-scoped data copy.
 
 import type { Database as SqliteDb } from 'bun:sqlite';
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
 import { DatabaseService, database } from '../../database';
 import { BudgetRepository } from '../../database/repositories/budget.repository';
 import { ExpenseRepository } from '../../database/repositories/expense.repository';
@@ -104,6 +114,10 @@ let groupSpreadsheets: GroupSpreadsheetRepository;
 let expenses: ExpenseRepository;
 let budgets: BudgetRepository;
 let users: UserRepository;
+
+// The fixtures below are dated 2026, so the clock stays in that year.
+beforeAll(() => setSystemTime(new Date('2026-12-15T12:00:00Z')));
+afterAll(() => setSystemTime());
 
 beforeAll(() => {
   db = createTestDb();
