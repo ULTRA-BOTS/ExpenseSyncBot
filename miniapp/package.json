@@ -3,10 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "vite",
+    "dev": "bun dev.ts",
     "test": "bun test ./test",
-    "build": "bun run test && tsc && vite build",
-    "preview": "vite preview"
+    "build": "bun run test && tsc && NODE_ENV=production bun build.ts"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -17,8 +16,6 @@
   "devDependencies": {
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
-    "@vitejs/plugin-react": "^4.4.1",
-    "typescript": "^5.8.3",
-    "vite": "^6.3.5"
+    "typescript": "^5.8.3"
   }
 }
