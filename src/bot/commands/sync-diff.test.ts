@@ -6,6 +6,7 @@ import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { SheetRow } from '../../services/google/sheets';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
 import { createMockLogger } from '../../test-utils/mocks/logger';
+import { useSpreadsheetFixtureClock } from '../../test-utils/spreadsheet-fixture-clock';
 import type { GoogleConnectedGroup } from '../guards';
 import type { Ctx } from '../types';
 
@@ -79,6 +80,7 @@ function sheetRow(date: string, comment: string, eur = 10, category = 'Еда'):
   return { date, amounts: { EUR: 10 }, eurAmount: eur, rate: null, category, comment };
 }
 
+useSpreadsheetFixtureClock();
 beforeEach(() => {
   clearTestDb(db);
   sheetRows = [];

@@ -1,7 +1,7 @@
 // Tests for GroupRepository — CRUD, JSON fields, update, cascade
 
 import type { Database } from 'bun:sqlite';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { clearTestDb, createTestDb } from '../../test-utils/db';
 import { GroupRepository } from './group.repository';
 
@@ -261,6 +261,26 @@ describe('GroupRepository', () => {
       );
       const found = repo.findById(group.id);
       expect(found?.spreadsheet_id).toBeNull();
+    });
+
+    test('reads and writes the same spreadsheet year across the local calendar boundary', () => {
+      const telegramGroupId = 804;
+      try {
+        setSystemTime(new Date(2024, 11, 31, 23, 59));
+        const group = repo.create({ telegram_group_id: telegramGroupId });
+        expect(
+          repo.update(telegramGroupId, { spreadsheet_id: 'previous-year' })?.spreadsheet_id,
+        ).toBe('previous-year');
+
+        setSystemTime(new Date(2025, 0, 1, 0, 1));
+        expect(repo.findById(group.id)?.spreadsheet_id).toBeNull();
+        expect(repo.update(telegramGroupId, { spreadsheet_id: 'new-year' })?.spreadsheet_id).toBe(
+          'new-year',
+        );
+        expect(repo.findAll().find(({ id }) => id === group.id)?.spreadsheet_id).toBe('new-year');
+      } finally {
+        setSystemTime();
+      }
     });
 
     test('update with spreadsheet_id writes to group_spreadsheets', () => {
