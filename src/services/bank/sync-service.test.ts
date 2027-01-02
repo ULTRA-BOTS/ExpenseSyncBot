@@ -379,6 +379,23 @@ mock.module('../../database', () => ({
             JSON.parse(tx.raw_data).notify === true,
         ),
       setOwnTransferMessageId: bankTxSetMessageIdMock,
+      findCardSettlementCandidates: (id: number) => {
+        const rows = store.transactions.filter((tx) => tx.connection_id === id);
+        return {
+          conversions: rows.filter(
+            (tx) => JSON.parse(tx.raw_data).own_transfer?.kind === 'currency_exchange',
+          ),
+          purchases: rows.filter((tx) => tx.status === 'pending'),
+        };
+      },
+      linkCardSettlement: (id: number, settlement: unknown) => {
+        const tx = store.transactions.find((row) => row.id === id);
+        if (!tx) return;
+        const raw = JSON.parse(tx.raw_data);
+        raw.own_transfer = { ...raw.own_transfer, kind: 'card_conversion', settlement };
+        raw.notify = false;
+        tx.raw_data = JSON.stringify(raw);
+      },
       findPendingByConnectionId: (id: number) =>
         store.transactions.filter((t) => t.connection_id === id && t.status === 'pending'),
       updateStatus: mock(() => undefined),
@@ -1471,6 +1488,74 @@ describe('runSyncCycle — own-account transfers', () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]?.[0]).not.toContain('автомат');
     expect(transferNotices()).toHaveLength(0);
+    expect(logMock.warn).not.toHaveBeenCalled();
+    expect(logMock.error).not.toHaveBeenCalled();
+  });
+
+  function unexplainedConversion(id: string, amount = 109) {
+    const transfer = ownTransfer(new Date());
+    return {
+      ...transfer,
+      movements: [
+        { ...transfer.movements[0], id: `d_${id}` },
+        { ...transfer.movements[1], id: `c_${id}`, sum: amount },
+      ],
+      tbcOperation: { kind: 'currency_exchange' as const, reason: 'unmatched' as const },
+    };
+  }
+
+  function exchangeNotices() {
+    return sendMessageMock.mock.calls.filter(([text]) => text.startsWith('💱'));
+  }
+
+  it('stays silent about a conversion made for a purchase in the same sync', async () => {
+    const conn = seedConnection({ bank_name: 'tbc-ge' }, { bank_cards_enabled: 0 });
+    const purchase = {
+      id: 'd_20000000100',
+      date: new Date().toISOString(),
+      sum: -109,
+      currency: 'USD',
+      account: 'destination',
+      merchant: 'გადახდა - TEST SHOP,  ბარათი MC Wallet',
+    };
+    scrapeImpl.fn = async () => ({
+      accounts,
+      transactions: [unexplainedConversion('20000000700'), purchase],
+    });
+
+    await triggerManualSync(conn.id);
+    await triggerManualSync(conn.id);
+
+    expect(exchangeNotices()).toHaveLength(0);
+    expect(store.transactions.map((tx) => tx.external_id)).toEqual([
+      'd_20000000700',
+      'd_20000000100',
+    ]);
+    expect(logMock.warn).not.toHaveBeenCalled();
+    expect(logMock.error).not.toHaveBeenCalled();
+  });
+
+  it('waits for a late purchase and announces the conversion only if none appears', async () => {
+    setSystemTime(new Date('2026-12-15T12:00:00Z'));
+    const conn = seedConnection({ bank_name: 'tbc-ge' }, { bank_cards_enabled: 0 });
+    scrapeImpl.fn = async () => ({
+      accounts,
+      transactions: [unexplainedConversion('20000000700')],
+    });
+    await triggerManualSync(conn.id);
+    const [stored] = store.transactions;
+    if (!stored) throw new Error('Expected the conversion to be stored');
+    stored.created_at = '2026-12-15 12:00:00';
+    stored.telegram_message_id = null;
+    sendMessageMock.mockClear();
+
+    setSystemTime(new Date('2026-12-15T13:30:00Z'));
+    await triggerManualSync(conn.id);
+    expect(exchangeNotices()).toHaveLength(0);
+
+    setSystemTime(new Date('2026-12-15T14:01:00Z'));
+    await triggerManualSync(conn.id);
+    expect(exchangeNotices()).toHaveLength(1);
     expect(logMock.warn).not.toHaveBeenCalled();
     expect(logMock.error).not.toHaveBeenCalled();
   });

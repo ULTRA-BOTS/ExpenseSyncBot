@@ -222,6 +222,99 @@ describe('own-transfer notice delivery', () => {
   });
 });
 
+describe('card settlement links', () => {
+  const credit = { accountId: 'usd', externalId: 'c_20000000700' };
+
+  function conversionData(classificationReason = 'unmatched') {
+    return {
+      ...baseTx,
+      connection_id: connectionId,
+      external_id: 'd_20000000700',
+      account_id: 'eur',
+      raw_data: JSON.stringify({
+        own_transfer: {
+          date: '2026-12-14T20:00:00.000Z',
+          kind: 'currency_exchange',
+          classificationReason,
+          from: {
+            accountId: 'eur',
+            externalId: 'd_20000000700',
+            title: 'Household EUR',
+            amount: baseTx.amount,
+            currency: baseTx.currency,
+          },
+          to: { ...credit, title: 'Household USD', amount: 64.1, currency: 'USD' },
+        },
+        notice_eligible: true,
+        notify: true,
+      }),
+    };
+  }
+
+  function seedLinked(partial: boolean) {
+    repo.storeOwnTransfer(conversionData(), credit);
+    repo.insertIgnore({
+      ...baseTx,
+      connection_id: connectionId,
+      external_id: 'd_20000000100',
+      account_id: 'usd',
+      amount: 64.1,
+      currency: 'USD',
+      raw_data: '{}',
+    });
+    const before = repo.findCardSettlementCandidates(connectionId);
+    const [conversion] = before.conversions;
+    if (!conversion) throw new Error('Expected an unexplained conversion');
+    repo.linkCardSettlement(conversion.id, { purchaseMovementId: 'd_20000000100', partial });
+    return { before, id: conversion.id };
+  }
+
+  test('a linked conversion leaves the notice queue and claims its purchase', () => {
+    const { before, id } = seedLinked(false);
+    expect(before.purchases.map((tx) => tx.external_id)).toEqual(['d_20000000100']);
+    expect(repo.findUnsentOwnTransfers(connectionId)).toEqual([]);
+    expect(JSON.parse(repo.findById(id, groupId)?.raw_data ?? '{}')).toMatchObject({
+      own_transfer: { kind: 'card_conversion', purchaseMovementId: 'd_20000000100' },
+      notify: false,
+    });
+
+    const other = { ...credit, externalId: 'c_20000000900' };
+    const payload = JSON.parse(conversionData().raw_data);
+    payload.own_transfer.from.externalId = 'd_20000000900';
+    payload.own_transfer.to.externalId = other.externalId;
+    repo.storeOwnTransfer(
+      { ...conversionData(), external_id: 'd_20000000900', raw_data: JSON.stringify(payload) },
+      other,
+    );
+    const after = repo.findCardSettlementCandidates(connectionId);
+    expect(after.conversions.map((tx) => tx.external_id)).toEqual(['d_20000000900']);
+    expect(after.purchases).toEqual([]);
+  });
+
+  test('a partial top-up is silent but is not evidence of the full price', () => {
+    const { id } = seedLinked(true);
+    const transfer = JSON.parse(repo.findById(id, groupId)?.raw_data ?? '{}').own_transfer;
+    expect(transfer.kind).toBe('card_conversion');
+    expect(transfer.purchaseMovementId).toBeUndefined();
+    expect(repo.findCardSettlementCandidates(connectionId).purchases).toEqual([]);
+  });
+
+  test.each(['unmatched', 'ambiguous'])('a later %s verdict does not requeue it', (reason) => {
+    seedLinked(false);
+    repo.storeOwnTransfer(conversionData(reason), credit);
+    expect(repo.findUnsentOwnTransfers(connectionId)).toEqual([]);
+    expect(repo.findCardSettlementCandidates(connectionId).conversions).toEqual([]);
+  });
+
+  test('an explicit user order overrides the link', () => {
+    const { id } = seedLinked(false);
+    repo.storeOwnTransfer(conversionData('external_reference'), credit);
+    expect(repo.findUnsentOwnTransfers(connectionId).map((tx) => tx.id)).toEqual([id]);
+    const transfer = JSON.parse(repo.findById(id, groupId)?.raw_data ?? '{}').own_transfer;
+    expect(transfer.settlement).toBeUndefined();
+  });
+});
+
 describe('storeOwnTransfer', () => {
   const credit = { accountId: 'destination', externalId: 'incoming-leg' };
   const rawTransfer = JSON.stringify({ own_transfer: { to: credit }, notify: true });
