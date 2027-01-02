@@ -18,6 +18,7 @@ import { decryptData } from '../../utils/crypto';
 import { escapeHtml, neutralizeHtml } from '../../utils/html';
 import { createLogger } from '../../utils/logger.ts';
 import { convertAnyToEUR, formatAmount } from '../currency/converter';
+import { isAwaitingPurchase, matchCardSettlements } from './card-settlement';
 import { bankCardButtons, bankCardText as formatConfirmationCard } from './legacy-card';
 import { getOtpHint } from './otp-hints';
 import { cancelOtpRequest, registerOtpRequest } from './otp-manager';
@@ -298,10 +299,14 @@ async function processConnectionSync(
     );
     upsertAccounts(connectionId, scraped.accounts);
     const activity = normalizeScrapedActivity(connectionId, scraped, conn.bank_name);
-    await syncOwnTransfers(ctx, activity.transfers);
+    storeOwnTransfers(ctx, activity.transfers);
+    // Purchases must be stored first: they explain the conversions made to pay for them.
+    storeExpenseTransactions(ctx, activity.transactions, historicalAccounts);
+    linkCardSettlements(ctx);
+    await sendOwnTransferNotices(ctx);
     if (!keepLease()) return null;
 
-    await syncExpenseTransactionsIfEnabled(ctx, activity.transactions, historicalAccounts);
+    await sendExpenseCardsIfEnabled(ctx, activity.transactions.length);
     const updated = updateLeasedConnection(connectionId, keepLease, {
       consecutive_failures: 0,
       last_sync_at: ctx.toDate.toISOString(),
@@ -696,18 +701,14 @@ function upsertAccounts(connectionId: number, accounts: ZenAccount[]): void {
 }
 
 /** Store transfers separately from the expense confirmation pipeline. */
-async function syncOwnTransfers(ctx: SyncContext, transfers: OwnAccountTransfer[]): Promise<void> {
+function storeOwnTransfers(ctx: SyncContext, transfers: OwnAccountTransfer[]): void {
   const { connectionId, conn } = ctx;
   // TBC groups transfer history by midnight in Tbilisi, often the prior UTC date.
   const isTbc = conn.bank_name === 'tbc-ge';
   const bankDay = (date: Date) =>
     isTbc ? TBILISI_CALENDAR_DATE.format(date) : date.toISOString().slice(0, 10);
   const firstNoticeDay = bankDay(conn.last_sync_at ? ctx.fromDate : new Date());
-  const excludedIds = getExcludedAccountIds(connectionId);
-  const includesAccounts = (transfer: OwnAccountTransfer) =>
-    !excludedIds.has(transfer.from.accountId) && !excludedIds.has(transfer.to.accountId);
-  const canNotify = (transfer: OwnAccountTransfer) =>
-    transfer.kind !== 'card_conversion' && includesAccounts(transfer);
+  const includesAccounts = createAccountFilter(connectionId);
 
   for (const transfer of transfers) {
     const { from } = transfer;
@@ -729,21 +730,42 @@ async function syncOwnTransfers(ctx: SyncContext, transfers: OwnAccountTransfer[
           // Retain the original window if later bank evidence changes the classification.
           notice_eligible: date >= firstNoticeDay && includesAccounts(transfer),
           // A booked transfer can carry the bank's next calendar date before UTC midnight.
-          notify: date >= firstNoticeDay && canNotify(transfer),
+          notify:
+            date >= firstNoticeDay &&
+            transfer.kind !== 'card_conversion' &&
+            includesAccounts(transfer),
         }),
       },
       transfer.to,
     );
   }
-
-  await sendOwnTransferNotices(ctx, canNotify);
 }
 
-async function sendOwnTransferNotices(
-  ctx: SyncContext,
-  canNotify: (transfer: OwnAccountTransfer) => boolean,
-): Promise<void> {
+/** Matches transfers that touch no account excluded by the user. */
+function createAccountFilter(connectionId: number): (transfer: OwnAccountTransfer) => boolean {
+  const excludedIds = getExcludedAccountIds(connectionId);
+  return (transfer) =>
+    !excludedIds.has(transfer.from.accountId) && !excludedIds.has(transfer.to.accountId);
+}
+
+/** Silence conversions that the bank made only to settle a card purchase. */
+function linkCardSettlements(ctx: SyncContext): void {
+  const { connectionId, conn } = ctx;
+  if (conn.bank_name !== 'tbc-ge') return;
+  const { conversions, purchases } =
+    database.bankTransactions.findCardSettlementCandidates(connectionId);
+  const links = matchCardSettlements(conversions, purchases);
+  for (const { conversionId, purchaseMovementId, partial } of links) {
+    database.bankTransactions.linkCardSettlement(conversionId, { purchaseMovementId, partial });
+  }
+  if (links.length > 0) {
+    logger.info({ connectionId, linked: links.length }, 'Linked conversions to card purchases');
+  }
+}
+
+async function sendOwnTransferNotices(ctx: SyncContext): Promise<void> {
   const { connectionId, group, conn } = ctx;
+  const includesAccounts = createAccountFilter(connectionId);
   const threadId = conn.panel_message_thread_id ?? group.active_topic_id;
   const accountTitles = new Map(
     database.bankAccounts
@@ -756,7 +778,8 @@ async function sendOwnTransferNotices(
       const { own_transfer: transfer } = JSON.parse(row.raw_data) as {
         own_transfer: OwnAccountTransfer;
       };
-      if (!canNotify(transfer)) continue;
+      if (transfer.kind === 'card_conversion' || !includesAccounts(transfer)) continue;
+      if (isAwaitingPurchase(row)) continue;
       const message = await withChatContext(group.telegram_group_id, threadId, () =>
         sendMessage(formatOwnTransferNotice(conn.display_name, transfer, accountTitles)),
       );
@@ -785,18 +808,15 @@ function formatOwnTransferNotice(
   return `${label} — ${amount}\n🏦 ${neutralizeHtml(bankName)}\n${neutralizeHtml(fromTitle)} → ${neutralizeHtml(toTitle)}`;
 }
 
-/** Expense confirmation is opt-in. Own transfers have already been processed. */
-async function syncExpenseTransactionsIfEnabled(
+function storeExpenseTransactions(
   ctx: SyncContext,
   transactions: ZenTransaction[],
   historicalAccounts: Set<string>,
-): Promise<void> {
-  const { connectionId, group, conn } = ctx;
+): void {
+  const { connectionId, conn } = ctx;
   // Load approved merchant rules once for this cycle
   const approvedRules = database.merchantRules.findApproved();
-  const today = format(new Date(), 'yyyy-MM-dd');
 
-  // Phase 1: insert all transactions into DB
   for (const tx of transactions) {
     insertBankTransaction(
       connectionId,
@@ -807,16 +827,21 @@ async function syncExpenseTransactionsIfEnabled(
         : 'live',
     );
   }
+}
 
+/** Expense confirmation is opt-in. Own transfers have already been processed. */
+async function sendExpenseCardsIfEnabled(ctx: SyncContext, transactions: number): Promise<void> {
+  const { connectionId, group, conn } = ctx;
   if (!group.bank_cards_enabled) {
     logger.info(
-      { connectionId, groupId: group.id, transactions: transactions.length },
+      { connectionId, groupId: group.id, transactions },
       'Bank cards disabled for group — automatic cards skipped',
     );
     return;
   }
 
-  // Phase 2+3: AI prefill, per-tx confirmation cards, and old-tx summary
+  // AI prefill, per-tx confirmation cards, and old-tx summary
+  const today = format(new Date(), 'yyyy-MM-dd');
   const unsent = getUnsentPendingTxs(connectionId).filter(
     (tx) => (tx.card_delivery_state ?? 'pending') === 'pending',
   );

@@ -411,6 +411,8 @@ export interface OwnAccountTransfer {
   kind?: 'transfer' | 'card_conversion' | 'currency_exchange';
   purchaseMovementId?: string;
   classificationReason?: 'external_reference' | 'ambiguous' | 'unmatched';
+  /** Purchase the bot itself linked by account, amount and bank sequence. */
+  settlement?: { purchaseMovementId: string; partial: boolean };
   from: OwnAccountTransferLeg;
   to: OwnAccountTransferLeg;
 }

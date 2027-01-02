@@ -51,6 +51,7 @@ function applyTransferEvidence(
   delete facts.kind;
   delete facts.purchaseMovementId;
   delete facts.classificationReason;
+  delete facts.settlement;
   return {
     ...facts,
     ...(evidence.kind ? { kind: evidence.kind } : {}),
@@ -71,6 +72,9 @@ function refreshTransferEvidence(
     previous.purchaseMovementId === incoming.purchaseMovementId &&
     previous.classificationReason === incoming.classificationReason
   )
+    return previous;
+  // The plugin cannot see our link; only an explicit user order contradicts it.
+  if (previous.settlement && incoming.classificationReason !== 'external_reference')
     return previous;
   if (hasContraryTransferEvidence(previous)) return previous;
   if (previous.kind === 'card_conversion') {
@@ -583,6 +587,77 @@ export class BankTransactionsRepository {
         ORDER BY date, time, id
       `)
       .all(connectionId);
+  }
+
+  /** Unexplained conversions and the booked purchases no conversion has claimed yet. */
+  findCardSettlementCandidates(connectionId: number): {
+    conversions: BankTransaction[];
+    purchases: BankTransaction[];
+  } {
+    const conversions = this.db
+      .query<BankTransaction, [number]>(`
+        SELECT * FROM bank_transactions
+        WHERE connection_id = ? AND status = 'skipped' AND sign_type = 'debit'
+          AND CASE WHEN json_valid(raw_data) THEN
+            json_extract(raw_data, '$.own_transfer.kind') = 'currency_exchange'
+            AND json_extract(raw_data, '$.own_transfer.classificationReason') IN ('unmatched', 'ambiguous')
+          ELSE 0 END
+        ORDER BY id
+      `)
+      .all(connectionId);
+    if (conversions.length === 0) return { conversions, purchases: [] };
+    const purchases = this.db
+      .query<BankTransaction, [number]>(`
+        WITH claimed AS (
+          SELECT CASE WHEN json_valid(raw_data) THEN COALESCE(
+            json_extract(raw_data, '$.own_transfer.settlement.purchaseMovementId'),
+            json_extract(raw_data, '$.own_transfer.purchaseMovementId')
+          ) END AS movement_id
+          FROM bank_transactions
+          WHERE connection_id = ?1
+        )
+        SELECT * FROM bank_transactions
+        WHERE connection_id = ?1 AND sign_type = 'debit' AND external_id GLOB 'd_[0-9]*'
+          AND CASE WHEN json_valid(raw_data) THEN
+            json_type(raw_data, '$.own_transfer') IS NULL
+          ELSE 0 END
+          AND external_id NOT IN (SELECT movement_id FROM claimed WHERE movement_id IS NOT NULL)
+        ORDER BY id
+      `)
+      .all(connectionId);
+    return { conversions, purchases };
+  }
+
+  /** Record the purchase behind a conversion and cancel its notice if it is still queued. */
+  linkCardSettlement(
+    conversionId: number,
+    settlement: { purchaseMovementId: string; partial: boolean },
+  ): void {
+    this.db.transaction(() => {
+      const row = this.db
+        .query<{ raw_data: string }, [number]>(
+          "SELECT raw_data FROM bank_transactions WHERE id = ? AND status = 'skipped'",
+        )
+        .get(conversionId);
+      if (!row) return;
+      const stored = JSON.parse(row.raw_data) as OwnTransferNotice;
+      const linked: OwnTransferNotice = {
+        ...stored,
+        own_transfer: {
+          ...applyTransferEvidence(stored.own_transfer, {
+            kind: 'card_conversion',
+            // A partial top-up is not the full price, so it must not serve as settlement evidence.
+            ...(settlement.partial ? {} : { purchaseMovementId: settlement.purchaseMovementId }),
+          }),
+          settlement,
+        },
+        notice_eligible: stored.notice_eligible ?? stored.notify,
+        notify: false,
+      };
+      this.db
+        .query<void, [string, number]>('UPDATE bank_transactions SET raw_data = ? WHERE id = ?')
+        .run(JSON.stringify(linked), conversionId);
+    })();
   }
 
   /** Successful delivery is a fact even if another worker has since disabled the notice. */
